@@ -302,6 +302,13 @@ El backend usa **dos clientes** Supabase por request:
 - **Marca**: `<input type="text">` con `<datalist>` (`#marca-options`) cargado de `id_tabla='MARCA'` (334 elem.). Al escribir sugiere por `descripcion` (el `value` de cada opción es la descripción). Guarda **la descripción escrita/seleccionada** y admite valores libres (marcas fuera del catálogo). Para cruzar con `planillasinventario.id_marca` (que guarda el código) hay que mapear vía `maestra_parametros` (`descripcion → id_elemento`).
 - **Estado**: `<select>` nativo cargado de `maestra_parametros` `id_tabla='ESTADO'` (3 elem.) vía `GET /api/catalogos/activos?id_tabla=ESTADO`. Opciones: `1 - VIGENTE`, `2 - DETERIORADO`, `3 - VENCIDO`. Guarda el **`id_elemento`** (`1`, `2` o `3`). Se gestiona desde `#/admin/maestra` (filtro por tabla ESTADO) y se puede subir masivamente desde `#/admin/cargas` (tab "Tablas Maestras", CSV con columnas `id_elemento, descripcion, activo`).
 - **Export CSV (`GET /conteos/export`)**: Almacén y Estado se descargan con su **descripción** de la maestra (ej. "ALMACEN PRINCIPAL", "VIGENTE"), no con el código numérico.
+- **Unidades por presentación (`unidades_por_presentacion`)**: Campo numérico opcional en el formulario de captura. Solo se muestra cuando la **Presentación** no es `UNIDAD` **y** el admin lo tiene activo en `#/admin/config-captura`. El campo se muestra **en blanco** (sin valor sugerido); el inventariador debe confirmar cuántas unidades tiene esa presentación (ej. 24 si es Caja). Si el admin lo marca obligatorio, no se puede guardar sin ese valor. Se guarda en la columna `unidades_por_presentacion` de `captura_inventario_conteos`.
+- **Conteo base (`conteo_base`)**: Columna `NUMERIC NOT NULL` en `captura_inventario_conteos`. Se calcula automáticamente al guardar:
+  - Si Presentación = `UNIDAD`: `conteo_base = conteo`.
+  - Si Presentación ≠ `UNIDAD` y hay `unidades_por_presentacion`: `conteo_base = conteo × unidades_por_presentacion`.
+  - Si Presentación ≠ `UNIDAD` y no hay `unidades_por_presentacion`: `conteo_base = conteo` (factor 1 implícito).
+  Es el valor que se usa para la conciliación y para el export CSV, permitiendo comparar cajas, sueltas y kits en una misma unidad base.
+- **Export CSV**: Incluye columnas **Unidades x Presentacion** y **Conteo Base** con encabezados en español.
 
 ### Reportes (`/api/reportes`)
 | Método | Ruta | Descripción | Roles |
@@ -566,6 +573,7 @@ Los scripts con prefijo **`auto_`** en su nombre fueron creados y ejecutados **a
 | `auto_009_cascade_delete_barridos.sql` | ✅ Aplicado | Cambia FK `captura_inventario_conteos.barrido_id` de `NO ACTION` a `ON DELETE CASCADE` para permitir eliminar barridos con sus conteos asociados |
 | `auto_010_estado_en_capturas.sql` | ✅ Aplicado | Siembra catálogo ESTADO en `maestra_parametros` (1=VIGENTE, 2=DETERIORADO, 3=VENCIDO) y agrega columna `estado VARCHAR(50)` a `captura_inventario_conteos` |
 | `auto_011_estado_configurable.sql` | ✅ Aplicado | Agrega `estado` a `config_campos_captura` para que sea configurable (activo/obligatorio) desde #/admin/config-captura |
+| `auto_012_unidades_por_presentacion.sql` | ✅ Aplicado | Agrega columnas `unidades_por_presentacion` y `conteo_base` a `captura_inventario_conteos`. Sembrar fila en `config_campos_captura` para que el admin decida si requiere confirmacion de unidades por presentacion |
 
 **Convención:** toda acción sobre la base de datos (aunque se ejecute directamente por consola) debe dejar su script `auto_*` correspondiente en `back/migrations/`.
 
