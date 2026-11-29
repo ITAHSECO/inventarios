@@ -2,7 +2,7 @@ import { configCapturaService } from '../../services/configcaptura.service.js';
 
 const CAMPO_LABELS = {
   codigo: 'Codigo',
-  unidad: 'Unidad',
+  unidad: 'Presentación',
   descripcion: 'Descripcion',
   ubicacion: 'Ubicacion',
   conteo: 'Conteo',

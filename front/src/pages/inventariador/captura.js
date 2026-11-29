@@ -82,11 +82,16 @@ export async function renderCaptura(container) {
                 <small id="codigoStatus" class="field-hint"></small>
               </div>
               <div class="form-group" id="grp_unidad">
-                <label for="f_unidad">Unidad *</label>
+                <label for="f_unidad">Presentación *</label>
                 <select id="f_unidad" required>
                   <option value="">Seleccione...</option>
                   ${unidades.map(u => `<option value="${u.descripcion}">${u.descripcion}</option>`).join('')}
                 </select>
+              </div>
+              <div class="form-group" id="grp_unidades_por_presentacion" style="display:none;">
+                <label for="f_unidades_por_presentacion">Unidades por presentacion</label>
+                <input type="number" id="f_unidades_por_presentacion" min="0.0001" step="0.0001" placeholder="Ej: 24">
+                <small class="field-hint">Cuantas unidades tiene esta presentacion</small>
               </div>
             </div>
             <div class="form-group" id="grp_descripcion">
@@ -124,11 +129,6 @@ export async function renderCaptura(container) {
                   <option value="">Seleccione...</option>
                   ${estados.map(e => `<option value="${e.id_elemento}">${e.id_elemento} - ${e.descripcion}</option>`).join('')}
                 </select>
-              </div>
-              <div class="form-group" id="grp_unidades_por_presentacion" style="display:none;">
-                <label for="f_unidades_por_presentacion">Unidades por presentacion *</label>
-                <input type="number" id="f_unidades_por_presentacion" min="0.0001" step="0.0001" placeholder="Ej: 24">
-                <small class="field-hint">Cuantas unidades tiene esta presentacion</small>
               </div>
             </div>
             <div class="form-row" id="loteVctoRow" style="display:none;">
