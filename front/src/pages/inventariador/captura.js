@@ -125,6 +125,11 @@ export async function renderCaptura(container) {
                   ${estados.map(e => `<option value="${e.id_elemento}">${e.id_elemento} - ${e.descripcion}</option>`).join('')}
                 </select>
               </div>
+              <div class="form-group" id="grp_unidades_por_presentacion" style="display:none;">
+                <label for="f_unidades_por_presentacion">Unidades por presentacion *</label>
+                <input type="number" id="f_unidades_por_presentacion" min="0.0001" step="0.0001" placeholder="Ej: 24">
+                <small class="field-hint">Cuantas unidades tiene esta presentacion</small>
+              </div>
             </div>
             <div class="form-row" id="loteVctoRow" style="display:none;">
               <div class="form-group" id="serieLoteGroup">
@@ -181,6 +186,7 @@ function applyFieldConfig() {
     almacen: 'grp_almacen',
     marca: 'grp_marca',
     estado: 'grp_estado',
+    unidades_por_presentacion: 'grp_unidades_por_presentacion',
     serie_lote: 'serieLoteGroup',
     vcto: 'vctoGroup',
     observacion: 'grp_observacion',
@@ -209,6 +215,7 @@ function applyFieldConfig() {
   }
 
   updateSerieVctoRow();
+  toggleUnidadesPorPresentacion(document.getElementById('f_unidad').value);
 }
 
 // Muestra/oculta la fila Lote+Serie segun: config admin Y maneja_serie_lote
@@ -230,6 +237,28 @@ function updateSerieVctoRow() {
 
   const serieInput = document.getElementById('f_serie_lote');
   serieInput.required = serieLoteRequerido;
+}
+
+// Muestra/oculta el campo "Unidades por presentacion" segun:
+// 1) Config del admin (activo/inactivo)
+// 2) Presentacion seleccionada (solo se pide si no es UNIDAD)
+function toggleUnidadesPorPresentacion(valorPresentacion) {
+  const cfg = cfgDe('unidades_por_presentacion');
+  if (!cfg) return;
+
+  const mostrar = valorPresentacion && valorPresentacion !== 'UNIDAD' && cfg.activo;
+  const grupo = document.getElementById('grp_unidades_por_presentacion');
+  const input = document.getElementById('f_unidades_por_presentacion');
+
+  if (grupo) {
+    grupo.style.display = mostrar ? '' : 'none';
+  }
+  if (input) {
+    input.required = mostrar && cfg.obligatorio;
+    if (!mostrar) {
+      input.value = '';
+    }
+  }
 }
 
 // Valida el payload segun la configuracion de campos del admin.
@@ -275,6 +304,9 @@ function validarSegunConfig(valores) {
   }
   if (activo('observacion') && obligatorio('observacion', false) && !valores.observacion) {
     return 'La nota es requerida';
+  }
+  if (activo('unidades_por_presentacion') && valores.cunidad !== 'UNIDAD' && obligatorio('unidades_por_presentacion', false) && !valores.unidades_por_presentacion) {
+    return 'Debe confirmar cuantas unidades tiene esta presentacion';
   }
 
   return null;
@@ -337,6 +369,10 @@ function bindEvents() {
   document.getElementById('logoutBtn').addEventListener('click', async () => {
     localStorage.clear();
     window.location.hash = '#/login';
+  });
+
+  document.getElementById('f_unidad').addEventListener('change', (e) => {
+    toggleUnidadesPorPresentacion(e.target.value);
   });
 }
 
@@ -456,13 +492,14 @@ async function handleCaptureSubmit(e) {
   const almacen = document.getElementById('f_almacen').value.trim() || null;
   const marca = document.getElementById('f_marca').value.trim() || null;
   const estado = document.getElementById('f_estado').value.trim() || null;
+  const unidadesPorPresentacion = document.getElementById('f_unidades_por_presentacion').value.trim();
   const serie_lote = document.getElementById('f_serie_lote').value.trim() || '-';
   const vcto_capturado = document.getElementById('f_vcto').value || null;
   const observacion = document.getElementById('f_observacion').value.trim() || null;
 
   // Validacion segun config del admin. codigo/ubicacion/conteo son NOT NULL
   // en la BD, siempre se exigen sin importar la configuracion.
-  const err = validarSegunConfig({ codigo, ubicacion, conteo, cunidad, almacen, marca, estado, serie_lote, vcto_capturado, observacion });
+  const err = validarSegunConfig({ codigo, ubicacion, conteo, cunidad, almacen, marca, estado, unidades_por_presentacion: unidadesPorPresentacion || null, serie_lote, vcto_capturado, observacion });
   if (err) {
     errorDiv.textContent = err;
     errorDiv.style.display = 'block';
@@ -484,6 +521,7 @@ async function handleCaptureSubmit(e) {
       almacen,
       marca,
       estado,
+      unidades_por_presentacion: unidadesPorPresentacion || null,
       serie_lote,
       vcto_capturado,
       observacion,

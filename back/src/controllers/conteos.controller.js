@@ -103,8 +103,9 @@ function toCsv(rows) {
   if (!rows || rows.length === 0) return '\uFEFF';
   const cols = [
     'barrido', 'codigo', 'descripcion', 'ubicacion', 'conteo', 'cunidad',
-    'almacen_descripcion', 'marca', 'estado_descripcion', 'serie_lote',
-    'vcto_capturado', 'observacion', 'inventariador_id', 'created_at',
+    'almacen_descripcion', 'marca', 'estado_descripcion', 'unidades_por_presentacion',
+    'conteo_base', 'serie_lote', 'vcto_capturado', 'observacion',
+    'inventariador_id', 'created_at',
   ];
   const headers = {
     barrido: 'Barrido',
@@ -112,10 +113,12 @@ function toCsv(rows) {
     descripcion: 'Descripcion',
     ubicacion: 'Ubicacion',
     conteo: 'Conteo',
-    cunidad: 'Unidad',
+    cunidad: 'Presentacion',
     almacen_descripcion: 'Almacen',
     marca: 'Marca',
     estado_descripcion: 'Estado',
+    unidades_por_presentacion: 'Unidades x Presentacion',
+    conteo_base: 'Conteo Base',
     serie_lote: 'Serie/Lote',
     vcto_capturado: 'Vencimiento',
     observacion: 'Observacion',

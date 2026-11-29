@@ -40,6 +40,14 @@ class ConteosService {
       throw ApiError.badRequest('Se requiere barrido + codigo');
     }
 
+    const presentacion = conteo.cunidad || null;
+    const unidadesPorPresentacion = conteo.unidades_por_presentacion || null;
+
+    let conteoBase = conteo.conteo;
+    if (presentacion && presentacion !== 'UNIDAD' && unidadesPorPresentacion) {
+      conteoBase = conteo.conteo * unidadesPorPresentacion;
+    }
+
     const { data, error } = await supabaseAdmin
       .from('captura_inventario_conteos')
       .insert({
@@ -53,6 +61,8 @@ class ConteosService {
         almacen: conteo.almacen || null,
         marca: conteo.marca || null,
         estado: conteo.estado || null,
+        unidades_por_presentacion: unidadesPorPresentacion,
+        conteo_base: conteoBase,
         serie_lote: conteo.serie_lote || '-',
         vcto_capturado: conteo.vcto_capturado || null,
         observacion: conteo.observacion || null,
@@ -76,6 +86,14 @@ class ConteosService {
           continue;
         }
 
+        const presentacion = captura.cunidad || null;
+        const unidadesPorPresentacion = captura.unidades_por_presentacion || null;
+
+        let conteoBase = captura.conteo;
+        if (presentacion && presentacion !== 'UNIDAD' && unidadesPorPresentacion) {
+          conteoBase = captura.conteo * unidadesPorPresentacion;
+        }
+
         const { error } = await supabaseAdmin
           .from('captura_inventario_conteos')
           .insert({
@@ -89,6 +107,8 @@ class ConteosService {
             almacen: captura.almacen || null,
             marca: captura.marca || null,
             estado: captura.estado || null,
+            unidades_por_presentacion: unidadesPorPresentacion,
+            conteo_base: conteoBase,
             serie_lote: captura.serie_lote || '-',
             vcto_capturado: captura.vcto_capturado || null,
             observacion: captura.observacion || null,
