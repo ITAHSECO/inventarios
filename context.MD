@@ -574,6 +574,7 @@ Los scripts con prefijo **`auto_`** en su nombre fueron creados y ejecutados **a
 | `auto_010_estado_en_capturas.sql` | ✅ Aplicado | Siembra catálogo ESTADO en `maestra_parametros` (1=VIGENTE, 2=DETERIORADO, 3=VENCIDO) y agrega columna `estado VARCHAR(50)` a `captura_inventario_conteos` |
 | `auto_011_estado_configurable.sql` | ✅ Aplicado | Agrega `estado` a `config_campos_captura` para que sea configurable (activo/obligatorio) desde #/admin/config-captura |
 | `auto_012_unidades_por_presentacion.sql` | ✅ Aplicado | Agrega columnas `unidades_por_presentacion` y `conteo_base` a `captura_inventario_conteos`. Sembrar fila en `config_campos_captura` para que el admin decida si requiere confirmacion de unidades por presentacion |
+| `auto_013_fix_fn_actualizar_fecha_maestra.sql` | ✅ Aplicado | Corrige funcion `fn_actualizar_fecha_modificacion` que referenciaba `NEW.updated_at` pero la tabla `maestra_parametros` tiene la columna `fecha_modificacion`. Causaba error al actualizar registros de la tabla maestra (ej. cambiar el estado de un catalogo). |
 
 **Convención:** toda acción sobre la base de datos (aunque se ejecute directamente por consola) debe dejar su script `auto_*` correspondiente en `back/migrations/`.
 
