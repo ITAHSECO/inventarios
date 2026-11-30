@@ -69,6 +69,22 @@ class ConteosController {
     }
   }
 
+  async solicitarEliminacion(req, res, next) {
+    try {
+      const result = await conteosService.solicitarEliminacion(
+        req.validated.params.id,
+        req.user.id,
+        req.user.rol
+      );
+      return success(res, {
+        message: 'Solicitud de eliminación enviada al administrador',
+        ...result,
+      });
+    } catch (error) {
+      next(error);
+    }
+  }
+
   async getMisConteos(req, res, next) {
     try {
       const { page = 1, limit = 25 } = req.query;
@@ -105,7 +121,7 @@ function toCsv(rows) {
     'barrido', 'codigo', 'descripcion', 'ubicacion', 'conteo', 'cunidad',
     'almacen_descripcion', 'marca', 'estado_descripcion', 'unidades_por_presentacion',
     'conteo_base', 'serie_lote', 'vcto_capturado', 'observacion',
-    'inventariador_id', 'created_at',
+    'inventariador_nombre', 'created_at',
   ];
   const headers = {
     barrido: 'Barrido',
@@ -122,7 +138,7 @@ function toCsv(rows) {
     serie_lote: 'Serie/Lote',
     vcto_capturado: 'Vencimiento',
     observacion: 'Observacion',
-    inventariador_id: 'Inventariador ID',
+    inventariador_nombre: 'Inventariador',
     created_at: 'Fecha',
   };
   const esc = (v) => {

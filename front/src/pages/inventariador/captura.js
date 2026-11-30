@@ -376,6 +376,23 @@ function bindEvents() {
   });
 }
 
+window._solicitarEliminarConteo = async (id) => {
+  if (!confirm('¿Solicitar la eliminación de este conteo? La solicitud será revisada por un administrador.')) return;
+
+  try {
+    const res = await conteosService.solicitarEliminacion(id);
+    if (!res.ok) {
+      const text = await res.text();
+      throw new Error(text || 'Error al solicitar eliminación');
+    }
+    alert('Solicitud de eliminación enviada al administrador.');
+    loadMyCounts();
+  } catch (err) {
+    console.error('[Captura] Solicitar eliminación falló:', err.message);
+    alert('Error al solicitar eliminación: ' + err.message);
+  }
+};
+
 async function searchCodigo(codigo) {
   const statusEl = document.getElementById('codigoStatus');
   const descInput = document.getElementById('f_descripcion');
@@ -566,6 +583,7 @@ async function loadMyCounts() {
             <th>Conteo</th>
             <th>Unidad</th>
             <th>Fecha</th>
+            <th>Acciones</th>
           </tr>
         </thead>
         <tbody>
@@ -577,6 +595,9 @@ async function loadMyCounts() {
               <td>${c.conteo}</td>
               <td>${c.cunidad || ''}</td>
               <td>${new Date(c.created_at).toLocaleDateString()}</td>
+              <td class="actions-cell">
+                <button class="btn-icon btn-warn" title="Solicitar eliminación" onclick="window._solicitarEliminarConteo(${c.id})">&#128465;</button>
+              </td>
             </tr>
           `).join('')}
         </tbody>

@@ -293,7 +293,8 @@ El backend usa **dos clientes** Supabase por request:
 | PUT | `/:id` | Actualizar conteo | inventariador, admin, superadmin |
 | PUT | `/:id/supervisor-edit` | Edición supervisor (requiere PIN) | admin, superadmin |
 | DELETE | `/:id` | Eliminar conteo | admin, superadmin |
-| GET | `/export` | Exportar capturas de un barrido a CSV (`?barrido_id=` o `?barrido=`). Almacén y Estado traen la descripción de la maestra (no el código). | Autenticado |
+| POST | `/:id/solicitar-eliminacion` | Solicitar eliminación de un conteo (queda pendiente de revisión por admin) | inventariador, admin, superadmin |
+| GET | `/export` | Exportar capturas de un barrido a CSV (`?barrido_id=` o `?barrido=`). Almacén y Estado traen la descripción de la maestra. Inventariador trae el nombre, no el ID. | Autenticado |
 
 **NOTA crear conteo:** El campo `planilla_id` fue eliminado (script `auto_006`, ya aplicado en prod). Se envía `barrido` (nombre del barrido), `barrido_id` (FK al barrido), y `codigo` (código del artículo). El backend valida que la combinación barrido+codigo exista en planillasinventario. Se aceptan además `almacen`, `marca` y `estado` (opcionales).
 
@@ -575,8 +576,11 @@ Los scripts con prefijo **`auto_`** en su nombre fueron creados y ejecutados **a
 | `auto_011_estado_configurable.sql` | ✅ Aplicado | Agrega `estado` a `config_campos_captura` para que sea configurable (activo/obligatorio) desde #/admin/config-captura |
 | `auto_012_unidades_por_presentacion.sql` | ✅ Aplicado | Agrega columnas `unidades_por_presentacion` y `conteo_base` a `captura_inventario_conteos`. Sembrar fila en `config_campos_captura` para que el admin decida si requiere confirmacion de unidades por presentacion |
 | `auto_013_fix_fn_actualizar_fecha_maestra.sql` | ✅ Aplicado | Corrige funcion `fn_actualizar_fecha_modificacion` que referenciaba `NEW.updated_at` pero la tabla `maestra_parametros` tiene la columna `fecha_modificacion`. Causaba error al actualizar registros de la tabla maestra (ej. cambiar el estado de un catalogo). |
+| `auto_014_solicitud_eliminacion_conteo.sql` | ✅ Aplicado | Agrega columna `solicita_eliminacion` (BOOLEAN, default false) a `captura_inventario_conteos`. Permite al inventariador solicitar eliminación de un conteo; queda pendiente de revisión por admin. |
 
 **Convención:** toda acción sobre la base de datos (aunque se ejecute directamente por consola) debe dejar su script `auto_*` correspondiente en `back/migrations/`.
+
+**NOTA solicitud de eliminación:** El inventariador puede solicitar la eliminación de sus propios conteos desde `#/captura` (pestaña "Mis Conteos Recientes", columna Acciones, botón 🗑). La solicitud marca `solicita_eliminacion=true` en el registro y queda pendiente de revisión por un superadmin/admin, quien deberá ejecutar el borrado físico vía `DELETE /conteos/:id`. En una fase posterior se integrará con Slack (notificación) y Trello (tarjeta).
 
 ### Acceso directo a la BD (psql)
 - Cliente instalado: `C:\Program Files\PostgreSQL\17\bin\psql.exe` (PostgreSQL 17.12)

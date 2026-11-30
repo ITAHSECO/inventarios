@@ -26,4 +26,11 @@ export const conteosService = {
       headers: { ...(token && { Authorization: `Bearer ${token}` }) },
     });
   },
+  solicitarEliminacion: (id) => {
+    const token = localStorage.getItem('access_token');
+    return fetch(`${API_BASE}/conteos/${id}/solicitar-eliminacion`, {
+      method: 'POST',
+      headers: { ...(token && { Authorization: `Bearer ${token}` }) },
+    });
+  },
 };

@@ -177,6 +177,33 @@ class ConteosService {
     if (error) throw ApiError.internal(error.message);
   }
 
+  async solicitarEliminacion(id, userId, rol) {
+    logger.info({ id, userId, rol }, '[ConteosService] SolicitarEliminacion');
+
+    // Verificar que el conteo exista
+    const { data: conteo, error: findError } = await supabaseAdmin
+      .from('captura_inventario_conteos')
+      .select('id, inventariador_id')
+      .eq('id', id)
+      .single();
+
+    if (findError || !conteo) throw ApiError.notFound('Conteo no encontrado');
+
+    // Si es inventariador, solo puede solicitar sus propios conteos
+    if (rol === 'inventariador' && conteo.inventariador_id !== userId) {
+      throw ApiError.forbidden('Solo puedes solicitar la eliminación de tus propios conteos');
+    }
+
+    const { error } = await supabaseAdmin
+      .from('captura_inventario_conteos')
+      .update({ solicita_eliminacion: true })
+      .eq('id', id);
+
+    if (error) throw ApiError.internal(error.message);
+
+    return { id, solicita_eliminacion: true };
+  }
+
   async getMisConteos(userId, { page, limit }) {
     let query = supabaseAdmin
       .from('captura_inventario_conteos')
@@ -196,7 +223,12 @@ class ConteosService {
 
   async exportCsv({ barrido_id, barrido }) {
     logger.info({ barrido_id, barrido }, '[ConteosService] ExportCsv');
-    let query = supabaseAdmin.from('captura_inventario_conteos').select('*');
+    let query = supabaseAdmin
+      .from('captura_inventario_conteos')
+      .select(`
+        *,
+        perfiles:inventariador_id (nombres, apellidos, username)
+      `);
 
     if (barrido_id) query = query.eq('barrido_id', barrido_id);
     if (barrido) query = query.eq('barrido', barrido.toUpperCase().trim());
@@ -229,11 +261,20 @@ class ConteosService {
     const mapaEstado = new Map();
     (estadosRes.data || []).forEach((e) => mapaEstado.set(e.id_elemento, e.descripcion));
 
-    return data.map((c) => ({
-      ...c,
-      almacen_descripcion: c.almacen ? (mapaAlmacen.get(c.almacen) || c.almacen) : '',
-      estado_descripcion: c.estado ? (mapaEstado.get(c.estado) || c.estado) : '',
-    }));
+    return data.map((c) => {
+      const perfil = c.perfiles || {};
+      const nombreInventariador = [
+        perfil.nombres,
+        perfil.apellidos,
+      ].filter(Boolean).join(' ') || perfil.username || '';
+
+      return {
+        ...c,
+        almacen_descripcion: c.almacen ? (mapaAlmacen.get(c.almacen) || c.almacen) : '',
+        estado_descripcion: c.estado ? (mapaEstado.get(c.estado) || c.estado) : '',
+        inventariador_nombre: nombreInventariador,
+      };
+    });
   }
 }
 

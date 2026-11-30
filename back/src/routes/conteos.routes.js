@@ -370,4 +370,32 @@ router.put('/:id/supervisor-edit', requireRole('admin', 'superadmin'), requirePi
  */
 router.delete('/:id', requireRole('admin', 'superadmin'), validate(conteoIdParam), conteosController.delete);
 
+/**
+ * @swagger
+ * /conteos/{id}/solicitar-eliminacion:
+ *   post:
+ *     tags: [Conteos]
+ *     summary: Solicitar eliminación de un conteo
+ *     description: |
+ *       El inventariador solicita la eliminación de uno de sus propios conteos.
+ *       La solicitud queda pendiente de revisión por un administrador.
+ *       superadmin y admin pueden solicitar la eliminación de cualquier conteo.
+ *     security:
+ *       - bearerAuth: []
+ *     parameters:
+ *       - in: path
+ *         name: id
+ *         required: true
+ *         schema:
+ *           type: integer
+ *     responses:
+ *       200:
+ *         description: Solicitud de eliminación enviada
+ *       403:
+ *         description: No tienes permisos para solicitar la eliminación de este conteo
+ *       404:
+ *         description: Conteo no encontrado
+ */
+router.post('/:id/solicitar-eliminacion', requireRole('inventariador', 'admin', 'superadmin'), validate(conteoIdParam), conteosController.solicitarEliminacion);
+
 module.exports = router;
