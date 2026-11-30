@@ -1,4 +1,5 @@
 const conteosService = require('../services/conteos.service');
+const slackService = require('../services/slack.service');
 const { success, created, paginated, noContent } = require('../utils/apiResponse');
 
 class ConteosController {
@@ -76,6 +77,20 @@ class ConteosController {
         req.user.id,
         req.user.rol
       );
+
+      // Notificar a Slack (no bloqueante, errores se loguean pero no fallan la respuesta)
+      await slackService.notificarSolicitudEliminacion(
+        { id: result.id, codigo: result.codigo, barrido: result.barrido },
+        {
+          nombres: result.solicitante.nombres,
+          apellidos: result.solicitante.apellidos,
+          username: result.solicitante.username,
+          rol: result.solicitante.rol,
+        }
+      ).catch((err) => {
+        logger.warn({ error: err.message }, '[ConteosController] Slack notification failed');
+      });
+
       return success(res, {
         message: 'Solicitud de eliminación enviada al administrador',
         ...result,

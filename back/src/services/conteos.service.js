@@ -183,7 +183,7 @@ class ConteosService {
     // Verificar que el conteo exista
     const { data: conteo, error: findError } = await supabaseAdmin
       .from('captura_inventario_conteos')
-      .select('id, inventariador_id')
+      .select('id, codigo, barrido, inventariador_id')
       .eq('id', id)
       .single();
 
@@ -194,6 +194,15 @@ class ConteosService {
       throw ApiError.forbidden('Solo puedes solicitar la eliminación de tus propios conteos');
     }
 
+    // Obtener datos del perfil del solicitante para la notificación
+    const { data: perfil, error: perfilError } = await supabaseAdmin
+      .from('perfiles')
+      .select('username, nombres, apellidos, rol')
+      .eq('id', userId)
+      .single();
+
+    if (perfilError || !perfil) throw ApiError.notFound('Perfil de usuario no encontrado');
+
     const { error } = await supabaseAdmin
       .from('captura_inventario_conteos')
       .update({ solicita_eliminacion: true })
@@ -201,7 +210,18 @@ class ConteosService {
 
     if (error) throw ApiError.internal(error.message);
 
-    return { id, solicita_eliminacion: true };
+    return {
+      id,
+      codigo: conteo.codigo,
+      barrido: conteo.barrido,
+      solicita_eliminacion: true,
+      solicitante: {
+        username: perfil.username,
+        nombres: perfil.nombres,
+        apellidos: perfil.apellidos,
+        rol: perfil.rol,
+      },
+    };
   }
 
   async getMisConteos(userId, { page, limit }) {
