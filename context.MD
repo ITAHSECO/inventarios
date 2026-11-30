@@ -580,6 +580,7 @@ Los scripts con prefijo **`auto_`** en su nombre fueron creados y ejecutados **a
 | `auto_012_unidades_por_presentacion.sql` | ✅ Aplicado | Agrega columnas `unidades_por_presentacion` y `conteo_base` a `captura_inventario_conteos`. Sembrar fila en `config_campos_captura` para que el admin decida si requiere confirmacion de unidades por presentacion |
 | `auto_013_fix_fn_actualizar_fecha_maestra.sql` | ✅ Aplicado | Corrige funcion `fn_actualizar_fecha_modificacion` que referenciaba `NEW.updated_at` pero la tabla `maestra_parametros` tiene la columna `fecha_modificacion`. Causaba error al actualizar registros de la tabla maestra (ej. cambiar el estado de un catalogo). |
 | `auto_014_solicitud_eliminacion_conteo.sql` | ✅ Aplicado | Agrega columna `solicita_eliminacion` (BOOLEAN, default false) a `captura_inventario_conteos`. Permite al inventariador solicitar eliminación de un conteo; queda pendiente de revisión por admin. |
+| `auto_015_fix_conteos_updated_at_trigger.sql` | ⏳ Pendiente | Corrige trigger `trg_conteos_actualizar_fecha` en `captura_inventario_conteos`. Crea función `fn_actualizar_updated_at()` que usa `NEW.updated_at` (columna existente) en lugar de `NEW.fecha_modificacion` (no existe en esta tabla). **No se pudo aplicar por timeout de conexión a la BD; ejecutar manualmente.** |
 
 **Convención:** toda acción sobre la base de datos (aunque se ejecute directamente por consola) debe dejar su script `auto_*` correspondiente en `back/migrations/`.
 
