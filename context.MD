@@ -348,11 +348,14 @@ PORT=10000
 SUPABASE_URL=https://mgapfghsthvkxgpslgic.supabase.co
 SUPABASE_ANON_KEY=<anon key>
 SUPABASE_SERVICE_ROLE_KEY=<service role key>
+SLACK_WEBHOOK_URL=<slack webhook url>
 CORS_ORIGINS=https://inventarios-d4uj.onrender.com,https://itahseco.github.io
 RATE_LIMIT_WINDOW_MS=900000
 RATE_LIMIT_MAX_REQUESTS=100
 RATE_LIMIT_AUTH_MAX=20
 ```
+
+**SLACK_WEBHOOK_URL:** Webhook de Slack para notificaciones (ej. solicitudes de eliminación de conteos pendientes de revisión por admin). **No commitear este valor.** Se configura en Render y en `.env` local.
 
 ### URLs de Despliegue
 - **API**: `https://inventarios-d4uj.onrender.com`
