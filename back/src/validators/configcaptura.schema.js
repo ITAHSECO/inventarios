@@ -8,6 +8,8 @@ const CAMPOS_PERMITIDOS = [
   'conteo',
   'almacen',
   'marca',
+  'estado',
+  'unidades_por_presentacion',
   'serie_lote',
   'vcto',
   'observacion',
