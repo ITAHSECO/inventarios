@@ -1,5 +1,7 @@
 import { conteosService } from '../../services/conteos.service.js';
 import * as echarts from 'echarts';
+
+// jQuery y DataTables deben exponerse en window para que DataTables funcione
 import $ from 'jquery';
 window.jQuery = $;
 window.$ = $;
@@ -7,6 +9,28 @@ import 'datatables.net';
 import '../../assets/styles/datatables-local.css';
 
 const API_BASE = 'https://inventarios-d4uj.onrender.com/api';
+
+// Esperar a que jQuery y DataTables estén listos
+function waitForJQueryDataTable() {
+  return new Promise((resolve, reject) => {
+    const check = () => {
+      if (window.jQuery && window.jQuery.fn && window.jQuery.fn.DataTable) {
+        resolve();
+      } else if (window.jQuery && !window.jQuery.fn.DataTable) {
+        // DataTables aún no cargó, esperar un poco más
+        setTimeout(check, 50);
+      } else {
+        // jQuery aún no cargó
+        setTimeout(check, 50);
+      }
+    };
+    check();
+  });
+}
+
+async function ensureJQueryDataTable() {
+  await waitForJQueryDataTable();
+}
 
 export async function renderReporteDetallado(container) {
   container.innerHTML = `
@@ -65,6 +89,7 @@ export async function renderReporteDetallado(container) {
             <div class="grafico-card">
               <h3>Top 5 Artículos</h3>
               <div id="graficoTopArticulos" style="height: 300px; width: 100%;"></div>
+              <div id="leyendaTopArticulos" style="margin-top: 0.5rem; font-size: 0.875rem; color: #64748b;"></div>
               <button class="btn btn-outline btn-sm" id="btnPNGTop">⬇ PNG</button>
             </div>
           </div>
@@ -85,11 +110,13 @@ function authHeaders() {
 function extractData(json) {
   if (Array.isArray(json)) return json;
   if (json && json.data && Array.isArray(json.data)) return json.data;
-  if (json && Array.isArray(json)) return json;
   return [];
 }
 
 async function init() {
+  // Esperar a que jQuery + DataTables estén listos
+  await ensureJQueryDataTable();
+
   await cargarBarridos();
   await cargarTodosLosDatos();
 
@@ -168,6 +195,9 @@ async function cargarTablaBarrido(barridoId) {
       </table>
     `;
 
+    // Esperar a que DataTables esté disponible
+    await ensureJQueryDataTable();
+
     if ($.fn.DataTable.isDataTable('#tablaBarrido')) {
       $('#tablaBarrido').DataTable().destroy();
     }
@@ -212,6 +242,7 @@ async function cargarTablaInvSolicitud() {
       </table>
     `;
 
+    await ensureJQueryDataTable();
     if ($.fn.DataTable.isDataTable('#tablaInvSolicitud')) $('#tablaInvSolicitud').DataTable().destroy();
     $('#tablaInvSolicitud').DataTable({
       pageLength: 25,
@@ -297,6 +328,13 @@ async function cargarTopArticulos() {
     };
     myChart.setOption(option);
     window.addEventListener('resize', () => myChart.resize());
+
+    // Leyenda debajo del gráfico con código y descripción
+    const leyenda = document.getElementById('leyendaTopArticulos');
+    if (leyenda) {
+      const items = data.map(d => `<strong>${d.codigo}</strong> - ${d.descripcion || ''}`);
+      leyenda.innerHTML = items.join(' &nbsp;|&nbsp; ');
+    }
   } catch (err) {
     console.error('[Reportes] Error gráfico top artículos:', err);
     const el = document.getElementById('graficoTopArticulos');
