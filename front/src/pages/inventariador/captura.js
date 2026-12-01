@@ -90,7 +90,7 @@ export async function renderCaptura(container) {
               </div>
               <div class="form-group" id="grp_unidades_por_presentacion" style="display:none;">
                 <label for="f_unidades_por_presentacion">Unidades por presentacion</label>
-                <input type="number" id="f_unidades_por_presentacion" min="0.0001" step="0.0001" placeholder="Ej: 24">
+                <input type="number" id="f_unidades_por_presentacion" min="1" step="1" placeholder="Ej: 24">
                 <small class="field-hint">Cuantas unidades tiene esta presentacion</small>
               </div>
             </div>
@@ -105,7 +105,7 @@ export async function renderCaptura(container) {
               </div>
               <div class="form-group" id="grp_conteo">
                 <label for="f_conteo">Conteo *</label>
-                <input type="number" id="f_conteo" required min="0" step="0.0001" placeholder="0">
+                <input type="number" id="f_conteo" required min="0" step="1" placeholder="0">
               </div>
             </div>
             <div class="form-row">
