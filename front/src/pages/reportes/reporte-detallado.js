@@ -37,7 +37,7 @@ export async function renderReporteDetallado(container) {
         </div>
         <div style="display:flex;align-items:center;gap:1rem;">
           <select id="filtroBarrido" class="filter-select">
-            <option value="">-- Todos los barridos --</option>
+            <option value="">-- Seleccione barrido --</option>
           </select>
           <button class="btn btn-primary btn-sm" id="btnDescargarTodo">⬇ Descargar reportes</button>
         </div>
@@ -105,14 +105,20 @@ function authHeaders() {
 function extractData(json) {
   if (Array.isArray(json)) return json;
   if (json && json.data && Array.isArray(json.data)) return json.data;
-  if (json && Array.isArray(json)) return json;
   return [];
 }
 
 async function init() {
   // Esperar a que jQuery + DataTables estén listos
-  await waitForJQueryDataTable();
+  const checkJQuery = setInterval(() => {
+    if (window.jQuery && window.jQuery.fn && window.jQuery.fn.DataTable) {
+      clearInterval(checkJQuery);
+      cargarTodo();
+    }
+  }, 50);
+}
 
+async function cargarTodo() {
   await cargarBarridos();
   await cargarTodosLosDatos();
 
@@ -191,7 +197,7 @@ async function cargarTablaBarrido(barridoId) {
       </table>
     `;
 
-    await ensureJQueryDataTable();
+    await new Promise(resolve => setTimeout(resolve, 100)); // asegurar que el DOM esté listo
     if ($.fn.DataTable.isDataTable('#tablaBarrido')) {
       $('#tablaBarrido').DataTable().destroy();
     }
@@ -236,7 +242,7 @@ async function cargarTablaInvSolicitud() {
       </table>
     `;
 
-    await ensureJQueryDataTable();
+    await new Promise(resolve => setTimeout(resolve, 100));
     if ($.fn.DataTable.isDataTable('#tablaInvSolicitud')) $('#tablaInvSolicitud').DataTable().destroy();
     $('#tablaInvSolicitud').DataTable({
       pageLength: 25,
