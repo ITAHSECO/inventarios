@@ -129,6 +129,23 @@ router.get('/export', authenticateToken, validate(exportConteosSchema), conteosC
 
 /**
  * @swagger
+ * /conteos/solicitudes-eliminacion:
+ *   get:
+ *     tags: [Conteos]
+ *     summary: Listar solicitudes de eliminación pendientes
+ *     description: |
+ *       Retorna todos los conteos que tienen una solicitud de eliminación pendiente
+ *       de revisión por un administrador. Solo superadmin y admin.
+ *     security:
+ *       - bearerAuth: []
+ *     responses:
+ *       200:
+ *         description: Lista de solicitudes pendientes
+ */
+router.get('/solicitudes-eliminacion', requireRole('superadmin', 'admin'), conteosController.listarSolicitudesEliminacion);
+
+/**
+ * @swagger
  * /conteos/{id}:
  *   get:
  *     tags: [Conteos]
@@ -398,23 +415,6 @@ router.delete('/:id', requireRole('admin', 'superadmin'), validate(conteoIdParam
  *         description: Conteo no encontrado
  */
 router.post('/:id/solicitar-eliminacion', requireRole('inventariador', 'admin', 'superadmin'), validate(conteoIdParam), conteosController.solicitarEliminacion);
-
-/**
- * @swagger
- * /conteos/solicitudes-eliminacion:
- *   get:
- *     tags: [Conteos]
- *     summary: Listar solicitudes de eliminación pendientes
- *     description: |
- *       Retorna todos los conteos que tienen una solicitud de eliminación pendiente
- *       de revisión por un administrador. Solo superadmin y admin.
- *     security:
- *       - bearerAuth: []
- *     responses:
- *       200:
- *         description: Lista de solicitudes pendientes
- */
-router.get('/solicitudes-eliminacion', requireRole('superadmin', 'admin'), conteosController.listarSolicitudesEliminacion);
 
 /**
  * @swagger
