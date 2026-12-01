@@ -2,6 +2,37 @@ import { conteosService } from '../../services/conteos.service.js';
 
 const API_BASE = 'https://inventarios-d4uj.onrender.com/api';
 
+// Carga dinámica de scripts de CDN
+function loadScript(src) {
+  return new Promise((resolve, reject) => {
+    const existing = document.querySelector(`script[src="${src}"]`);
+    if (existing) {
+      if (existing.dataset.loaded === 'true') return resolve();
+      existing.onload = () => resolve();
+      existing.onerror = () => reject(new Error(`Error cargando ${src}`));
+      return;
+    }
+    const s = document.createElement('script');
+    s.src = src;
+    s.onload = () => { s.dataset.loaded = 'true'; resolve(); };
+    s.onerror = () => reject(new Error(`Error cargando ${src}`));
+    document.head.appendChild(s);
+  });
+}
+
+function loadCSS(href) {
+  return new Promise((resolve, reject) => {
+    const existing = document.querySelector(`link[href="${href}"]`);
+    if (existing) { existing.dataset.loaded = 'true'; return resolve(); }
+    const link = document.createElement('link');
+    link.rel = 'stylesheet';
+    link.href = href;
+    link.onload = () => { link.dataset.loaded = 'true'; resolve(); };
+    link.onerror = () => reject(new Error(`Error cargando ${href}`));
+    document.head.appendChild(link);
+  });
+}
+
 export async function renderReporteDetallado(container) {
   container.innerHTML = `
     <div class="page-container">
@@ -65,12 +96,6 @@ export async function renderReporteDetallado(container) {
         </div>
       </details>
     </div>
-
-    <!-- ECharts por CDN -->
-    <script src="https://cdn.jsdelivr.net/npm/echarts@5.5.0/dist/echarts.min.js"></script>
-    <script src="https://code.jquery.com/jquery-3.7.1.min.js"></script>
-    <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/datatables.net-dt@1.13.6/css/jquery.dataTables.min.css">
-    <script src="https://cdn.jsdelivr.net/npm/datatables.net@1.13.6/dist/js/jquery.dataTables.min.js"></script>
   `;
 
   await init();
@@ -82,6 +107,14 @@ function authHeaders() {
 }
 
 async function init() {
+  // Cargar librerías de CDN primero
+  await Promise.all([
+    loadScript('https://code.jquery.com/jquery-3.7.1.min.js'),
+    loadCSS('https://cdn.jsdelivr.net/npm/datatables.net-dt@1.13.6/css/jquery.dataTables.min.css'),
+    loadScript('https://cdn.jsdelivr.net/npm/datatables.net@1.13.6/dist/js/jquery.dataTables.min.js'),
+    loadScript('https://cdn.jsdelivr.net/npm/echarts@5.5.0/dist/echarts.min.js'),
+  ]);
+
   await cargarBarridos();
   await cargarTodosLosDatos();
 
@@ -136,8 +169,8 @@ async function cargarTablaBarrido(barridoId) {
       const errData = await resp.json().catch(() => ({}));
       throw new Error(errData.error?.message || `Error ${resp.status} cargando tabla`);
     }
-    const data = await resp.json();
-    const rows = data.data || data || [];
+    const json = await resp.json();
+    const rows = json.data || json || [];
 
     container.innerHTML = `
       <table id="tablaBarrido" class="data-table display" style="width:100%">
@@ -186,7 +219,8 @@ async function cargarTablaInvSolicitud() {
       const errData = await resp.json().catch(() => ({}));
       throw new Error(errData.error?.message || `Error ${resp.status} cargando tabla`);
     }
-    const data = await resp.json();
+    const json = await resp.json();
+    const data = json.data || json || [];
 
     container.innerHTML = `
       <table id="tablaInvSolicitud" class="data-table display" style="width:100%">
@@ -316,13 +350,11 @@ function exportarTabla(tableId, nombreArchivo) {
 }
 
 function descargarPNG(canvasId, nombreArchivo) {
-  // ECharts no tiene toDataURL nativo, usamos getDataURL
   const chartDom = document.getElementById(canvasId);
-  if (!chartDom || !chartDom.getAttribute('data-echarts-initialized')) {
+  if (!chartDom) {
     alert('El gráfico aún no está listo');
     return;
   }
-  // Para ECharts, convertimos el canvas del elemento contenedor
   const canvas = chartDom.querySelector('canvas');
   if (!canvas) {
     alert('No se encontró el canvas del gráfico');
