@@ -1,5 +1,6 @@
 const conteosService = require('../services/conteos.service');
 const slackService = require('../services/slack.service');
+const logger = require('../utils/logger');
 const { success, created, paginated, noContent } = require('../utils/apiResponse');
 
 class ConteosController {
