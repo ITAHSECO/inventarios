@@ -126,6 +126,31 @@ class ConteosController {
       next(error);
     }
   }
+
+  async listarSolicitudesEliminacion(req, res, next) {
+    try {
+      const data = await conteosService.listarSolicitudesEliminacion();
+      return success(res, data);
+    } catch (error) {
+      next(error);
+    }
+  }
+
+  async aprobarEliminacion(req, res, next) {
+    try {
+      const result = await conteosService.aprobarEliminacion(
+        req.validated.params.id,
+        req.validated.body.accion,
+        req.user.id
+      );
+      return success(res, {
+        message: `Solicitud ${result.accion} correctamente`,
+        ...result,
+      });
+    } catch (error) {
+      next(error);
+    }
+  }
 }
 
 // ------------------------------------------------------------

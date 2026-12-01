@@ -12,7 +12,7 @@ const createConteoSchema = z.object({
     almacen: z.string().max(100).optional().nullable().transform((v) => (v ? v.toUpperCase().trim() : null)),
     marca: z.string().max(100).optional().nullable().transform((v) => (v ? v.toUpperCase().trim() : null)),
     estado: z.string().max(50).optional().nullable().transform((v) => (v ? v.toUpperCase().trim() : null)),
-    unidades_por_presentacion: z.number().positive().optional().nullable().transform((v) => (v ? v : null)),
+    unidades_por_presentacion: z.coerce.number().positive().optional().nullable().transform((v) => (v ? v : null)),
     serie_lote: z.string().max(100).default('-').transform((v) => v.toUpperCase().trim()),
     vcto_capturado: z.string().optional().nullable(),
     observacion: z.string().max(255).optional().nullable(),
@@ -32,7 +32,7 @@ const bulkConteoSchema = z.object({
       almacen: z.string().max(100).optional().nullable().transform((v) => (v ? v.toUpperCase().trim() : null)),
       marca: z.string().max(100).optional().nullable().transform((v) => (v ? v.toUpperCase().trim() : null)),
       estado: z.string().max(50).optional().nullable().transform((v) => (v ? v.toUpperCase().trim() : null)),
-      unidades_por_presentacion: z.number().positive().optional().nullable().transform((v) => (v ? v : null)),
+      unidades_por_presentacion: z.coerce.number().positive().optional().nullable().transform((v) => (v ? v : null)),
       serie_lote: z.string().max(100).default('-').transform((v) => v.toUpperCase().trim()),
       vcto_capturado: z.string().optional().nullable(),
       observacion: z.string().max(255).optional().nullable(),
@@ -51,7 +51,7 @@ const updateConteoSchema = z.object({
     almacen: z.string().max(100).optional().nullable().transform((v) => (v ? v.toUpperCase().trim() : null)),
     marca: z.string().max(100).optional().nullable().transform((v) => (v ? v.toUpperCase().trim() : null)),
     estado: z.string().max(50).optional().nullable().transform((v) => (v ? v.toUpperCase().trim() : null)),
-    unidades_por_presentacion: z.number().positive().optional().nullable().transform((v) => (v ? v : null)),
+    unidades_por_presentacion: z.coerce.number().positive().optional().nullable().transform((v) => (v ? v : null)),
     serie_lote: z.string().max(100).transform((v) => v.toUpperCase().trim()).optional(),
     vcto_capturado: z.string().optional().nullable(),
     observacion: z.string().max(255).optional().nullable(),
@@ -68,7 +68,7 @@ const supervisorEditSchema = z.object({
     almacen: z.string().max(100).optional().nullable().transform((v) => (v ? v.toUpperCase().trim() : null)),
     marca: z.string().max(100).optional().nullable().transform((v) => (v ? v.toUpperCase().trim() : null)),
     estado: z.string().max(50).optional().nullable().transform((v) => (v ? v.toUpperCase().trim() : null)),
-    unidades_por_presentacion: z.number().positive().optional().nullable().transform((v) => (v ? v : null)),
+    unidades_por_presentacion: z.coerce.number().positive().optional().nullable().transform((v) => (v ? v : null)),
     serie_lote: z.string().max(100).transform((v) => v.toUpperCase().trim()).optional(),
     vcto_capturado: z.string().optional().nullable(),
     observacion: z.string().max(255).optional().nullable(),
@@ -102,6 +102,15 @@ const exportConteosSchema = z.object({
   ),
 });
 
+const aprobarEliminacionSchema = z.object({
+  params: z.object({
+    id: z.string().regex(/^\d+$/, 'ID debe ser numerico'),
+  }),
+  body: z.object({
+    accion: z.enum(['eliminar', 'desactivar', 'rechazar']),
+  }),
+});
+
 module.exports = {
   createConteoSchema,
   bulkConteoSchema,
@@ -110,4 +119,5 @@ module.exports = {
   conteoIdParam,
   listConteosSchema,
   exportConteosSchema,
+  aprobarEliminacionSchema,
 };

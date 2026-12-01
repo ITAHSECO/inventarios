@@ -253,6 +253,9 @@ class ConteosService {
     if (barrido_id) query = query.eq('barrido_id', barrido_id);
     if (barrido) query = query.eq('barrido', barrido.toUpperCase().trim());
 
+    // Solo exportar conteos activos (desactivados y eliminados no aparecen en CSV)
+    query = query.eq('estado', 'activo');
+
     const { data, error } = await query.order('created_at', { ascending: true });
 
     if (error) throw ApiError.internal(error.message);
@@ -295,6 +298,81 @@ class ConteosService {
         inventariador_nombre: nombreInventariador,
       };
     });
+  }
+
+  async listarSolicitudesEliminacion() {
+    logger.info('[ConteosService] ListarSolicitudesEliminacion');
+    const { data, error } = await supabaseAdmin
+      .from('captura_inventario_conteos')
+      .select(`
+        id,
+        barrido,
+        codigo,
+        descripcion,
+        ubicacion,
+        conteo,
+        cunidad,
+        estado,
+        solicita_eliminacion,
+        created_at,
+        perfiles:inventariador_id (username, nombres, apellidos)
+      `)
+      .eq('solicita_eliminacion', true)
+      .order('created_at', { ascending: true });
+
+    if (error) throw ApiError.internal(error.message);
+    return data || [];
+  }
+
+  async aprobarEliminacion(id, accion, adminId) {
+    logger.info({ id, accion, adminId }, '[ConteosService] AprobarEliminacion');
+
+    // Verificar que el conteo exista y tenga solicitud pendiente
+    const { data: conteo, error: findError } = await supabaseAdmin
+      .from('captura_inventario_conteos')
+      .select('id, solicita_eliminacion')
+      .eq('id', id)
+      .single();
+
+    if (findError || !conteo) throw ApiError.notFound('Conteo no encontrado');
+    if (!conteo.solicita_eliminacion) {
+      throw ApiError.badRequest('Este conteo no tiene una solicitud de eliminación pendiente');
+    }
+
+    if (accion === 'eliminar') {
+      // Borrado físico
+      const { error } = await supabaseAdmin
+        .from('captura_inventario_conteos')
+        .delete()
+        .eq('id', id);
+
+      if (error) throw ApiError.internal(error.message);
+      return { id, accion: 'eliminado' };
+    }
+
+    if (accion === 'desactivar') {
+      // Desactivado lógico (queda para auditoría, no aparece en export CSV)
+      const { error } = await supabaseAdmin
+        .from('captura_inventario_conteos')
+        .update({ estado: 'desactivado', solicita_eliminacion: false })
+        .eq('id', id);
+
+      if (error) throw ApiError.internal(error.message);
+      return { id, accion: 'desactivado' };
+    }
+
+    if (accion === 'rechazar') {
+      // Rechazar: quitar la solicitud, queda como activo
+      const { error } = await supabaseAdmin
+        .from('captura_inventario_conteos')
+        .update({ solicita_eliminacion: false, estado: 'activo' })
+        .eq('id', id);
+
+      if (error) throw ApiError.internal(error.message);
+      return { id, accion: 'rechazado' };
+    }
+
+    throw ApiError.badRequest('Acción no válida');
   }
 }
 

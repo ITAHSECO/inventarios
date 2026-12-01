@@ -12,6 +12,7 @@ const {
   conteoIdParam,
   listConteosSchema,
   exportConteosSchema,
+  aprobarEliminacionSchema,
 } = require('../validators/conteos.schema');
 
 const router = Router();
@@ -397,5 +398,63 @@ router.delete('/:id', requireRole('admin', 'superadmin'), validate(conteoIdParam
  *         description: Conteo no encontrado
  */
 router.post('/:id/solicitar-eliminacion', requireRole('inventariador', 'admin', 'superadmin'), validate(conteoIdParam), conteosController.solicitarEliminacion);
+
+/**
+ * @swagger
+ * /conteos/solicitudes-eliminacion:
+ *   get:
+ *     tags: [Conteos]
+ *     summary: Listar solicitudes de eliminación pendientes
+ *     description: |
+ *       Retorna todos los conteos que tienen una solicitud de eliminación pendiente
+ *       de revisión por un administrador. Solo superadmin y admin.
+ *     security:
+ *       - bearerAuth: []
+ *     responses:
+ *       200:
+ *         description: Lista de solicitudes pendientes
+ */
+router.get('/solicitudes-eliminacion', requireRole('superadmin', 'admin'), conteosController.listarSolicitudesEliminacion);
+
+/**
+ * @swagger
+ * /conteos/{id}/aprobar-eliminacion:
+ *   post:
+ *     tags: [Conteos]
+ *     summary: Aprobar o rechazar solicitud de eliminación
+ *     description: |
+ *       Un administrador puede aprobar (eliminar o desactivar) o rechazar
+ *       una solicitud de eliminación de un conteo.
+ *       - eliminar: borrado físico del registro
+ *       - desactivar: desactivado lógico (queda para auditoría, no aparece en export CSV)
+ *       - rechazar: se quita la solicitud y el conteo queda activo
+ *     security:
+ *       - bearerAuth: []
+ *     parameters:
+ *       - in: path
+ *         name: id
+ *         required: true
+ *         schema:
+ *           type: integer
+ *     requestBody:
+ *       required: true
+ *       content:
+ *         application/json:
+ *           schema:
+ *             type: object
+ *             required: [accion]
+ *             properties:
+ *               accion:
+ *                 type: string
+ *                 enum: [eliminar, desactivar, rechazar]
+ *     responses:
+ *       200:
+ *         description: Solicitud procesada
+ *       403:
+ *         description: Solo superadmin/admin
+ *       404:
+ *         description: Conteo no encontrado o sin solicitud pendiente
+ */
+router.post('/:id/aprobar-eliminacion', requireRole('superadmin', 'admin'), validate(aprobarEliminacionSchema), conteosController.aprobarEliminacion);
 
 module.exports = router;

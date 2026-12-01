@@ -33,4 +33,11 @@ export const conteosService = {
       headers: { ...(token && { Authorization: `Bearer ${token}` }) },
     });
   },
+  listarSolicitudesEliminacion: () => api.get('/conteos/solicitudes-eliminacion'),
+  aprobarEliminacion: (id, accion) => {
+    const token = localStorage.getItem('access_token');
+    return api.post(`/conteos/${id}/aprobar-eliminacion`, { accion }, {
+      headers: { ...(token && { Authorization: `Bearer ${token}` }) },
+    });
+  },
 };
