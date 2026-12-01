@@ -1,6 +1,6 @@
 import { conteosService } from '../../services/conteos.service.js';
 
-const API_BASE = '../../..'; // se resuelve en runtime por Vite
+const API_BASE = 'https://inventarios-d4uj.onrender.com/api';
 
 export async function renderReporteDetallado(container) {
   container.innerHTML = `
@@ -41,24 +41,24 @@ export async function renderReporteDetallado(container) {
         </div>
       </details>
 
-      <!-- Sección 3-5: Gráficos -->
+      <!-- Sección 3-5: Gráficos con ECharts -->
       <details class="accordion-section">
         <summary>📊 Gráficos Comparativos</summary>
         <div class="accordion-content">
           <div class="graficos-grid">
             <div class="grafico-card">
               <h3>Capturas por Inventariador</h3>
-              <canvas id="graficoInventariador"></canvas>
+              <div id="graficoInventariador" style="height: 300px; width: 100%;"></div>
               <button class="btn btn-outline btn-sm" id="btnPNGInventariador">⬇ PNG</button>
             </div>
             <div class="grafico-card">
               <h3>Capturas por Almacén</h3>
-              <canvas id="graficoAlmacen"></canvas>
+              <div id="graficoAlmacen" style="height: 300px; width: 100%;"></div>
               <button class="btn btn-outline btn-sm" id="btnPNGAlmacen">⬇ PNG</button>
             </div>
             <div class="grafico-card">
               <h3>Top 5 Artículos</h3>
-              <canvas id="graficoTopArticulos"></canvas>
+              <div id="graficoTopArticulos" style="height: 300px; width: 100%;"></div>
               <button class="btn btn-outline btn-sm" id="btnPNGTop">⬇ PNG</button>
             </div>
           </div>
@@ -66,13 +66,19 @@ export async function renderReporteDetallado(container) {
       </details>
     </div>
 
-    <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.1/dist/chart.umd.min.js"></script>
+    <!-- ECharts por CDN -->
+    <script src="https://cdn.jsdelivr.net/npm/echarts@5.5.0/dist/echarts.min.js"></script>
     <script src="https://code.jquery.com/jquery-3.7.1.min.js"></script>
     <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/datatables.net-dt@1.13.6/css/jquery.dataTables.min.css">
     <script src="https://cdn.jsdelivr.net/npm/datatables.net@1.13.6/dist/js/jquery.dataTables.min.js"></script>
   `;
 
   await init();
+}
+
+function authHeaders() {
+  const token = localStorage.getItem('access_token');
+  return token ? { Authorization: `Bearer ${token}` } : {};
 }
 
 async function init() {
@@ -92,11 +98,6 @@ async function init() {
   document.getElementById('btnPNGTop').addEventListener('click', () => descargarPNG('graficoTopArticulos', 'top_articulos'));
 }
 
-function authHeaders() {
-  const token = localStorage.getItem('access_token');
-  return token ? { Authorization: `Bearer ${token}` } : {};
-}
-
 async function cargarBarridos() {
   try {
     const result = await conteosService.list({ limit: 100 });
@@ -109,7 +110,7 @@ async function cargarBarridos() {
       select.appendChild(opt);
     });
   } catch (e) {
-    console.error('Error cargando barridos', e);
+    console.error('[Reportes] Error cargando barridos', e);
   }
 }
 
@@ -131,10 +132,13 @@ async function cargarTablaBarrido(barridoId) {
     const resp = await fetch(`${API_BASE}/reportes-detallados/conteos-por-barrido?${qs}`, {
       headers: authHeaders(),
     });
+    if (!resp.ok) {
+      const errData = await resp.json().catch(() => ({}));
+      throw new Error(errData.error?.message || `Error ${resp.status} cargando tabla`);
+    }
     const data = await resp.json();
-    if (!resp.ok) throw new Error(data.error?.message || 'Error cargando tabla');
-
     const rows = data.data || data || [];
+
     container.innerHTML = `
       <table id="tablaBarrido" class="data-table display" style="width:100%">
         <thead>
@@ -166,6 +170,7 @@ async function cargarTablaBarrido(barridoId) {
     });
   } catch (err) {
     container.innerHTML = `<p class="form-error">${err.message}</p>`;
+    console.error('[Reportes] Error cargando tabla barrido:', err);
   }
 }
 
@@ -177,8 +182,11 @@ async function cargarTablaInvSolicitud() {
     const resp = await fetch(`${API_BASE}/reportes-detallados/inventariador-solicitudes`, {
       headers: authHeaders(),
     });
+    if (!resp.ok) {
+      const errData = await resp.json().catch(() => ({}));
+      throw new Error(errData.error?.message || `Error ${resp.status} cargando tabla`);
+    }
     const data = await resp.json();
-    if (!resp.ok) throw new Error(data.error?.message || 'Error');
 
     container.innerHTML = `
       <table id="tablaInvSolicitud" class="data-table display" style="width:100%">
@@ -202,58 +210,86 @@ async function cargarTablaInvSolicitud() {
     });
   } catch (err) {
     container.innerHTML = `<p class="form-error">${err.message}</p>`;
+    console.error('[Reportes] Error cargando tabla inventariador:', err);
   }
 }
 
 async function cargarGraficoInventariador() {
-  const resp = await fetch(`${API_BASE}/reportes-detallados/capturas-por-inventariador`, {
-    headers: authHeaders(),
-  });
-  const data = await resp.json();
+  try {
+    const resp = await fetch(`${API_BASE}/reportes-detallados/capturas-por-inventariador`, {
+      headers: authHeaders(),
+    });
+    if (!resp.ok) throw new Error('Error cargando gráfico inventariador');
+    const data = await resp.json();
 
-  const ctx = document.getElementById('graficoInventariador').getContext('2d');
-  new Chart(ctx, {
-    type: 'bar',
-    data: {
-      labels: data.map(d => d.inventariador),
-      datasets: [{ label: 'Capturas', data: data.map(d => d.total), backgroundColor: '#4f46e5' }]
-    },
-    options: { responsive: true, plugins: { title: { display: true, text: 'Capturas por Inventariador' } } }
-  });
+    const chartDom = document.getElementById('graficoInventariador');
+    const myChart = echarts.init(chartDom);
+    const option = {
+      title: { text: 'Capturas por Inventariador', left: 'center' },
+      tooltip: { trigger: 'axis', axisPointer: { type: 'shadow' } },
+      xAxis: { type: 'category', data: data.map(d => d.inventariador), axisLabel: { rotate: 30 } },
+      yAxis: { type: 'value' },
+      series: [{ name: 'Capturas', type: 'bar', data: data.map(d => d.total), itemStyle: { color: '#4f46e5' } }]
+    };
+    myChart.setOption(option);
+    window.addEventListener('resize', () => myChart.resize());
+  } catch (err) {
+    console.error('[Reportes] Error gráfico inventariador:', err);
+    const el = document.getElementById('graficoInventariador');
+    if (el) el.innerHTML = '<p class="form-error">Error cargando gráfico</p>';
+  }
 }
 
 async function cargarGraficoAlmacen() {
-  const resp = await fetch(`${API_BASE}/reportes-detallados/capturas-por-almacen`, {
-    headers: authHeaders(),
-  });
-  const data = await resp.json();
+  try {
+    const resp = await fetch(`${API_BASE}/reportes-detallados/capturas-por-almacen`, {
+      headers: authHeaders(),
+    });
+    if (!resp.ok) throw new Error('Error cargando gráfico almacén');
+    const data = await resp.json();
 
-  const ctx = document.getElementById('graficoAlmacen').getContext('2d');
-  new Chart(ctx, {
-    type: 'bar',
-    data: {
-      labels: data.map(d => d.almacen),
-      datasets: [{ label: 'Capturas', data: data.map(d => d.total), backgroundColor: '#059669' }]
-    },
-    options: { responsive: true, plugins: { title: { display: true, text: 'Capturas por Almacén' } } }
-  });
+    const chartDom = document.getElementById('graficoAlmacen');
+    const myChart = echarts.init(chartDom);
+    const option = {
+      title: { text: 'Capturas por Almacén', left: 'center' },
+      tooltip: { trigger: 'axis', axisPointer: { type: 'shadow' } },
+      xAxis: { type: 'category', data: data.map(d => d.almacen), axisLabel: { rotate: 30 } },
+      yAxis: { type: 'value' },
+      series: [{ name: 'Capturas', type: 'bar', data: data.map(d => d.total), itemStyle: { color: '#059669' } }]
+    };
+    myChart.setOption(option);
+    window.addEventListener('resize', () => myChart.resize());
+  } catch (err) {
+    console.error('[Reportes] Error gráfico almacén:', err);
+    const el = document.getElementById('graficoAlmacen');
+    if (el) el.innerHTML = '<p class="form-error">Error cargando gráfico</p>';
+  }
 }
 
 async function cargarTopArticulos() {
-  const resp = await fetch(`${API_BASE}/reportes-detallados/top-articulos`, {
-    headers: authHeaders(),
-  });
-  const data = await resp.json();
+  try {
+    const resp = await fetch(`${API_BASE}/reportes-detallados/top-articulos`, {
+      headers: authHeaders(),
+    });
+    if (!resp.ok) throw new Error('Error cargando top artículos');
+    const data = await resp.json();
 
-  const ctx = document.getElementById('graficoTopArticulos').getContext('2d');
-  new Chart(ctx, {
-    type: 'bar',
-    data: {
-      labels: data.map(d => d.codigo),
-      datasets: [{ label: 'Conteo Total', data: data.map(d => d.total_conteo), backgroundColor: '#d97706' }]
-    },
-    options: { responsive: true, plugins: { title: { display: true, text: 'Top 5 Artículos' } } }
-  });
+    const chartDom = document.getElementById('graficoTopArticulos');
+    const myChart = echarts.init(chartDom);
+    const option = {
+      title: { text: 'Top 5 Artículos', left: 'center' },
+      tooltip: { trigger: 'axis', axisPointer: { type: 'shadow' } },
+      xAxis: { type: 'category', data: data.map(d => d.codigo), axisLabel: { rotate: 30 } },
+      yAxis: { type: 'value' },
+      series: [{ name: 'Conteo Total', type: 'bar', data: data.map(d => d.total_conteo), itemStyle: { color: '#d97706' } }]
+    };
+    myChart.setOption(option);
+    window.addEventListener('resize', () => myChart.resize());
+  } catch (err) {
+    console.error('[Reportes] Error gráfico top artículos:', err);
+    const el = document.getElementById('graficoTopArticulos');
+    if (el) el.innerHTML = '<p class="form-error">Error cargando gráfico</p>';
+  }
 }
 
 function exportarTabla(tableId, nombreArchivo) {
@@ -280,7 +316,18 @@ function exportarTabla(tableId, nombreArchivo) {
 }
 
 function descargarPNG(canvasId, nombreArchivo) {
-  const canvas = document.getElementById(canvasId);
+  // ECharts no tiene toDataURL nativo, usamos getDataURL
+  const chartDom = document.getElementById(canvasId);
+  if (!chartDom || !chartDom.getAttribute('data-echarts-initialized')) {
+    alert('El gráfico aún no está listo');
+    return;
+  }
+  // Para ECharts, convertimos el canvas del elemento contenedor
+  const canvas = chartDom.querySelector('canvas');
+  if (!canvas) {
+    alert('No se encontró el canvas del gráfico');
+    return;
+  }
   const url = canvas.toDataURL('image/png');
   const a = document.createElement('a');
   a.href = url;
