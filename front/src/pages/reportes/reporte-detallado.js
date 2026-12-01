@@ -1,7 +1,6 @@
 import { conteosService } from '../../services/conteos.service.js';
+import { barridosService } from '../../services/barridos.service.js';
 import * as echarts from 'echarts';
-
-// jQuery y DataTables deben exponerse en window para que DataTables funcione
 import $ from 'jquery';
 window.jQuery = $;
 window.$ = $;
@@ -12,15 +11,11 @@ const API_BASE = 'https://inventarios-d4uj.onrender.com/api';
 
 // Esperar a que jQuery y DataTables estén listos
 function waitForJQueryDataTable() {
-  return new Promise((resolve, reject) => {
+  return new Promise((resolve) => {
     const check = () => {
       if (window.jQuery && window.jQuery.fn && window.jQuery.fn.DataTable) {
         resolve();
-      } else if (window.jQuery && !window.jQuery.fn.DataTable) {
-        // DataTables aún no cargó, esperar un poco más
-        setTimeout(check, 50);
       } else {
-        // jQuery aún no cargó
         setTimeout(check, 50);
       }
     };
@@ -110,12 +105,13 @@ function authHeaders() {
 function extractData(json) {
   if (Array.isArray(json)) return json;
   if (json && json.data && Array.isArray(json.data)) return json.data;
+  if (json && Array.isArray(json)) return json;
   return [];
 }
 
 async function init() {
   // Esperar a que jQuery + DataTables estén listos
-  await ensureJQueryDataTable();
+  await waitForJQueryDataTable();
 
   await cargarBarridos();
   await cargarTodosLosDatos();
@@ -135,7 +131,7 @@ async function init() {
 
 async function cargarBarridos() {
   try {
-    const result = await conteosService.list({ limit: 100 });
+    const result = await barridosService.list({ limit: 100 });
     const select = document.getElementById('filtroBarrido');
     const barridos = extractData(result);
     barridos.forEach(b => {
@@ -195,9 +191,7 @@ async function cargarTablaBarrido(barridoId) {
       </table>
     `;
 
-    // Esperar a que DataTables esté disponible
     await ensureJQueryDataTable();
-
     if ($.fn.DataTable.isDataTable('#tablaBarrido')) {
       $('#tablaBarrido').DataTable().destroy();
     }
