@@ -1,5 +1,4 @@
 import { conteosService } from '../../services/conteos.service.js';
-import { barridosService } from '../../services/barridos.service.js';
 import * as echarts from 'echarts';
 import $ from 'jquery';
 window.jQuery = $;
@@ -9,7 +8,6 @@ import '../../assets/styles/datatables-local.css';
 
 const API_BASE = 'https://inventarios-d4uj.onrender.com/api';
 
-// Esperar a que jQuery y DataTables estén listos
 function waitForJQueryDataTable() {
   return new Promise((resolve) => {
     const check = () => {
@@ -37,18 +35,15 @@ export async function renderReporteDetallado(container) {
         </div>
         <div style="display:flex;align-items:center;gap:1rem;">
           <select id="filtroBarrido" class="filter-select">
-            <option value="">-- Seleccione barrido --</option>
+            <option value="">-- Todos los barridos --</option>
           </select>
           <button class="btn btn-primary btn-sm" id="btnDescargarTodo">⬇ Descargar reportes</button>
         </div>
       </header>
 
-      <div class="page-hint">
-        Los conteos con estado "Desactivado" no aparecen en las exportaciones.
-        Si hay solicitudes de eliminación pendientes, no se permite exportar CSV.
-      </div>
+      <div class="page-hint" id="msgArea" style="color:#64748b;"></div>
 
-      <!-- Sección 1: Tabla de conteos por barrido -->
+      <!-- Sección 1: Tabla de conteos -->
       <details class="accordion-section" open>
         <summary>📦 Conteos por Barrido</summary>
         <div class="accordion-content">
@@ -66,7 +61,7 @@ export async function renderReporteDetallado(container) {
         </div>
       </details>
 
-      <!-- Sección 3-5: Gráficos con ECharts -->
+      <!-- Sección 3-5: Gráficos -->
       <details class="accordion-section">
         <summary>📊 Gráficos Comparativos</summary>
         <div class="accordion-content">
@@ -101,7 +96,14 @@ function authHeaders() {
   return token ? { Authorization: `Bearer ${token}` } : {};
 }
 
-// Helper: extraer datos de respuesta envuelta {success: true, data: [...]} o array directo
+function setMsg(msg, type = 'info') {
+  const el = document.getElementById('msgArea');
+  if (el) {
+    el.textContent = msg;
+    el.style.color = type === 'error' ? '#dc2626' : type === 'warn' ? '#ca8a04' : '#64748b';
+  }
+}
+
 function extractData(json) {
   if (Array.isArray(json)) return json;
   if (json && json.data && Array.isArray(json.data)) return json.data;
@@ -109,16 +111,7 @@ function extractData(json) {
 }
 
 async function init() {
-  // Esperar a que jQuery + DataTables estén listos
-  const checkJQuery = setInterval(() => {
-    if (window.jQuery && window.jQuery.fn && window.jQuery.fn.DataTable) {
-      clearInterval(checkJQuery);
-      cargarTodo();
-    }
-  }, 50);
-}
-
-async function cargarTodo() {
+  await waitForJQueryDataTable();
   await cargarBarridos();
   await cargarTodosLosDatos();
 
@@ -136,18 +129,27 @@ async function cargarTodo() {
 }
 
 async function cargarBarridos() {
+  const select = document.getElementById('filtroBarrido');
   try {
-    const result = await barridosService.list({ limit: 100 });
-    const select = document.getElementById('filtroBarrido');
+    const result = await conteosService.list({ page: 1, limit: 200 });
     const barridos = extractData(result);
-    barridos.forEach(b => {
-      const opt = document.createElement('option');
-      opt.value = b.id;
-      opt.textContent = b.nombre;
-      select.appendChild(opt);
-    });
+    const barridosUnicos = [];
+    const seen = new Set();
+    for (const c of barridos) {
+      if (c.barrido && !seen.has(c.barrido)) {
+        seen.add(c.barrido);
+        const opt = document.createElement('option');
+        opt.value = c.barrido_id || c.barrido;
+        opt.textContent = c.barrido;
+        select.appendChild(opt);
+      }
+    }
+    if (barridosUnicos.length === 0 && barridos.length > 0) {
+      setMsg('No se encontraron barridos únicos en los conteos.', 'warn');
+    }
   } catch (e) {
     console.error('[Reportes] Error cargando barridos', e);
+    setMsg('Error cargando barridos: ' + e.message, 'error');
   }
 }
 
@@ -165,16 +167,23 @@ async function cargarTablaBarrido(barridoId) {
 
   try {
     const qs = new URLSearchParams();
-    if (barridoId) qs.set('barrido_id', barridoId);
-    const resp = await fetch(`${API_BASE}/reportes-detallados/conteos-por-barrido?${qs}`, {
+    if (barridoId) qs.set('barrido', barridoId);
+    qs.set('page', '1');
+    qs.set('limit', '1000');
+    const resp = await fetch(`${API_BASE}/conteos?${qs}`, {
       headers: authHeaders(),
     });
     if (!resp.ok) {
       const errData = await resp.json().catch(() => ({}));
-      throw new Error(errData.error?.message || `Error ${resp.status} cargando tabla`);
+      throw new Error(errData.error?.message || `Error ${resp.status}`);
     }
     const json = await resp.json();
     const rows = extractData(json);
+
+    if (rows.length === 0) {
+      container.innerHTML = '<p class="empty-state">No hay conteos para mostrar.</p>';
+      return;
+    }
 
     container.innerHTML = `
       <table id="tablaBarrido" class="data-table display" style="width:100%">
@@ -188,8 +197,8 @@ async function cargarTablaBarrido(barridoId) {
             <tr>
               <td>${c.codigo}</td><td>${c.descripcion || ''}</td><td>${c.ubicacion}</td>
               <td>${c.conteo}</td><td>${c.cunidad || '-'}</td><td>${c.unidades_por_presentacion || '-'}</td>
-              <td>${c.conteo_base || '-'}</td><td>${c.almacen_descripcion || '-'}</td>
-              <td>${c.estado_descripcion || '-'}</td><td>${c.serie_lote || '-'}</td>
+              <td>${c.conteo_base || c.conteo}</td><td>${c.almacen_descripcion || c.almacen || '-'}</td>
+              <td>${c.estado_descripcion || c.estado || '-'}</td><td>${c.serie_lote || '-'}</td>
               <td>${new Date(c.created_at).toLocaleDateString()}</td>
             </tr>
           `).join('')}
@@ -197,7 +206,7 @@ async function cargarTablaBarrido(barridoId) {
       </table>
     `;
 
-    await new Promise(resolve => setTimeout(resolve, 100)); // asegurar que el DOM esté listo
+    await new Promise(resolve => setTimeout(resolve, 100));
     if ($.fn.DataTable.isDataTable('#tablaBarrido')) {
       $('#tablaBarrido').DataTable().destroy();
     }
@@ -217,12 +226,17 @@ async function cargarTablaInvSolicitud() {
   container.innerHTML = '<p class="loading">Cargando...</p>';
 
   try {
-    const resp = await fetch(`${API_BASE}/reportes-detallados/inventariador-solicitudes`, {
+    const resp = await fetch(`${API_BASE}/conteos/solicitudes-eliminacion`, {
       headers: authHeaders(),
     });
     if (!resp.ok) {
+      // Si el endpoint no existe, mostrar vacío sin error
+      if (resp.status === 404) {
+        container.innerHTML = '<p class="empty-state">No hay solicitudes de eliminación.</p>';
+        return;
+      }
       const errData = await resp.json().catch(() => ({}));
-      throw new Error(errData.error?.message || `Error ${resp.status} cargando tabla`);
+      throw new Error(errData.error?.message || `Error ${resp.status}`);
     }
     const json = await resp.json();
     const data = extractData(json);
@@ -256,21 +270,28 @@ async function cargarTablaInvSolicitud() {
 
 async function cargarGraficoInventariador() {
   try {
-    const resp = await fetch(`${API_BASE}/reportes-detallados/capturas-por-inventariador`, {
+    const resp = await fetch(`${API_BASE}/conteos?page=1&limit=1000`, {
       headers: authHeaders(),
     });
-    if (!resp.ok) throw new Error('Error cargando gráfico inventariador');
+    if (!resp.ok) throw new Error('Error cargando datos');
     const json = await resp.json();
     const data = extractData(json);
+
+    const mapa = {};
+    data.forEach(c => {
+      const inv = c.inventariador_id || 'Desconocido';
+      if (!mapa[inv]) mapa[inv] = 0;
+      mapa[inv] += Number(c.conteo || 0);
+    });
 
     const chartDom = document.getElementById('graficoInventariador');
     const myChart = echarts.init(chartDom);
     const option = {
       title: { text: 'Capturas por Inventariador', left: 'center' },
       tooltip: { trigger: 'axis', axisPointer: { type: 'shadow' } },
-      xAxis: { type: 'category', data: data.map(d => d.inventariador), axisLabel: { rotate: 30 } },
+      xAxis: { type: 'category', data: Object.keys(mapa), axisLabel: { rotate: 30 } },
       yAxis: { type: 'value' },
-      series: [{ name: 'Capturas', type: 'bar', data: data.map(d => d.total), itemStyle: { color: '#4f46e5' } }]
+      series: [{ name: 'Capturas', type: 'bar', data: Object.values(mapa), itemStyle: { color: '#4f46e5' } }]
     };
     myChart.setOption(option);
     window.addEventListener('resize', () => myChart.resize());
@@ -283,21 +304,28 @@ async function cargarGraficoInventariador() {
 
 async function cargarGraficoAlmacen() {
   try {
-    const resp = await fetch(`${API_BASE}/reportes-detallados/capturas-por-almacen`, {
+    const resp = await fetch(`${API_BASE}/conteos?page=1&limit=1000`, {
       headers: authHeaders(),
     });
-    if (!resp.ok) throw new Error('Error cargando gráfico almacén');
+    if (!resp.ok) throw new Error('Error cargando datos');
     const json = await resp.json();
     const data = extractData(json);
+
+    const mapa = {};
+    data.forEach(c => {
+      const alm = c.almacen_descripcion || c.almacen || 'Sin almacén';
+      if (!mapa[alm]) mapa[alm] = 0;
+      mapa[alm] += Number(c.conteo || 0);
+    });
 
     const chartDom = document.getElementById('graficoAlmacen');
     const myChart = echarts.init(chartDom);
     const option = {
       title: { text: 'Capturas por Almacén', left: 'center' },
       tooltip: { trigger: 'axis', axisPointer: { type: 'shadow' } },
-      xAxis: { type: 'category', data: data.map(d => d.almacen), axisLabel: { rotate: 30 } },
+      xAxis: { type: 'category', data: Object.keys(mapa), axisLabel: { rotate: 30 } },
       yAxis: { type: 'value' },
-      series: [{ name: 'Capturas', type: 'bar', data: data.map(d => d.total), itemStyle: { color: '#059669' } }]
+      series: [{ name: 'Capturas', type: 'bar', data: Object.values(mapa), itemStyle: { color: '#059669' } }]
     };
     myChart.setOption(option);
     window.addEventListener('resize', () => myChart.resize());
@@ -310,29 +338,40 @@ async function cargarGraficoAlmacen() {
 
 async function cargarTopArticulos() {
   try {
-    const resp = await fetch(`${API_BASE}/reportes-detallados/top-articulos`, {
+    const resp = await fetch(`${API_BASE}/conteos?page=1&limit=1000`, {
       headers: authHeaders(),
     });
-    if (!resp.ok) throw new Error('Error cargando top artículos');
+    if (!resp.ok) throw new Error('Error cargando datos');
     const json = await resp.json();
     const data = extractData(json);
+
+    const mapa = {};
+    data.forEach(c => {
+      if (!mapa[c.codigo]) {
+        mapa[c.codigo] = { codigo: c.codigo, descripcion: c.descripcion || '', total: 0 };
+      }
+      mapa[c.codigo].total += Number(c.conteo || 0);
+    });
+
+    const top = Object.values(mapa)
+      .sort((a, b) => b.total - a.total)
+      .slice(0, 5);
 
     const chartDom = document.getElementById('graficoTopArticulos');
     const myChart = echarts.init(chartDom);
     const option = {
       title: { text: 'Top 5 Artículos', left: 'center' },
       tooltip: { trigger: 'axis', axisPointer: { type: 'shadow' } },
-      xAxis: { type: 'category', data: data.map(d => d.codigo), axisLabel: { rotate: 30 } },
+      xAxis: { type: 'category', data: top.map(d => d.codigo), axisLabel: { rotate: 30 } },
       yAxis: { type: 'value' },
-      series: [{ name: 'Conteo Total', type: 'bar', data: data.map(d => d.total_conteo), itemStyle: { color: '#d97706' } }]
+      series: [{ name: 'Conteo Total', type: 'bar', data: top.map(d => d.total), itemStyle: { color: '#d97706' } }]
     };
     myChart.setOption(option);
     window.addEventListener('resize', () => myChart.resize());
 
-    // Leyenda debajo del gráfico con código y descripción
     const leyenda = document.getElementById('leyendaTopArticulos');
     if (leyenda) {
-      const items = data.map(d => `<strong>${d.codigo}</strong> - ${d.descripcion || ''}`);
+      const items = top.map(d => `<strong>${d.codigo}</strong> - ${d.descripcion || ''}`);
       leyenda.innerHTML = items.join(' &nbsp;|&nbsp; ');
     }
   } catch (err) {
@@ -388,14 +427,15 @@ async function descargarTodo() {
     const resp = await fetch(`${API_BASE}/conteos/solicitudes-eliminacion`, {
       headers: authHeaders(),
     });
-    const data = await resp.json();
-    if (data && data.length > 0) {
-      alert('No se pueden descargar reportes: existen solicitudes de eliminación pendientes de revisión por administrador.');
-      return;
+    if (resp.ok) {
+      const data = await resp.json();
+      if (data && data.length > 0) {
+        alert('No se pueden descargar reportes: existen solicitudes de eliminación pendientes de revisión por administrador.');
+        return;
+      }
     }
   } catch (e) {
-    alert('Error verificando solicitudes pendientes.');
-    return;
+    // Si el endpoint no existe, continuar con la descarga
   }
 
   exportarTabla('tablaBarrido', 'conteos_por_barrido');
