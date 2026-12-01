@@ -596,7 +596,9 @@ async function loadMyCounts() {
               <td>${c.cunidad || ''}</td>
               <td>${new Date(c.created_at).toLocaleDateString()}</td>
               <td class="actions-cell">
-                <button class="btn-icon btn-warn" title="Solicitar eliminación" onclick="window._solicitarEliminarConteo(${c.id})">&#128465;</button>
+                ${c.solicita_eliminacion
+                  ? `<span class="badge badge-estado-cerrado">Pendiente de revisión</span>`
+                  : `<button class="btn-icon btn-warn" title="Solicitar eliminación" onclick="window._solicitarEliminarConteo(${c.id})">&#128465;</button>`}
               </td>
             </tr>
           `).join('')}
