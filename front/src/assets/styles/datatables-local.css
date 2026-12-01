@@ -1,0 +1,108 @@
+/* DataTables esencial - estilo local para evitar dependencia CDN */
+table.data-table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 0.875rem;
+}
+
+table.data-table thead th {
+  background-color: #f1f5f9;
+  color: #334155;
+  font-weight: 600;
+  text-align: left;
+  padding: 0.5rem 0.75rem;
+  border-bottom: 2px solid #e2e8f0;
+  position: sticky;
+  top: 0;
+  z-index: 10;
+}
+
+table.data-table tbody td {
+  padding: 0.5rem 0.75rem;
+  border-bottom: 1px solid #f1f5f9;
+  color: #475569;
+}
+
+table.data-table tbody tr:nth-child(even) {
+  background-color: #f8fafc;
+}
+
+table.data-table tbody tr:hover {
+  background-color: #e2e8f0;
+}
+
+.data-table {
+  border: 1px solid #e2e8f0;
+  border-radius: 0.5rem;
+  overflow: hidden;
+}
+
+.data-table_wrapper {
+  overflow-x: auto;
+  margin-top: 1rem;
+}
+
+.paging_simple_numbers .pagination {
+  display: flex;
+  justify-content: center;
+  gap: 0.5rem;
+  margin-top: 0.75rem;
+}
+
+.paging_simple_numbers .pagination a,
+.paging_simple_numbers .pagination span {
+  display: inline-block;
+  padding: 0.375rem 0.75rem;
+  margin: 0 0.125rem;
+  border: 1px solid #cbd5e1;
+  border-radius: 0.375rem;
+  color: #334155;
+  text-decoration: none;
+  font-size: 0.875rem;
+}
+
+.paging_simple_numbers .pagination a.current,
+.paging_simple_numbers .pagination a.paginate_button.current {
+  background-color: #4f46e5;
+  color: white;
+  border-color: #4f46e5;
+}
+
+.paging_simple_numbers .pagination a:hover:not(.current) {
+  background-color: #e2e8f0;
+  border-color: #94a3b8;
+}
+
+.paging_simple_numbers .pagination .paginate_button.disabled,
+.paging_simple_numbers .pagination .paginate_button.disabled:hover {
+  border-color: #cbd5e1;
+  color: #94a3b8;
+  background: transparent;
+  cursor: not-allowed;
+}
+
+.dataTables_length,
+.dataTables_filter {
+  margin-bottom: 1rem;
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+}
+
+.dataTables_length label,
+.dataTables_filter label {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  font-size: 0.875rem;
+  color: #64748b;
+}
+
+.dataTables_length select,
+.dataTables_filter input {
+  padding: 0.375rem 0.75rem;
+  border: 1px solid #cbd5e1;
+  border-radius: 0.375rem;
+  font-size: 0.875rem;
+  color: #334155;
+}
