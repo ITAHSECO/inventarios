@@ -1,6 +1,8 @@
 import { conteosService } from '../../services/conteos.service.js';
 import * as echarts from 'echarts';
-import 'jquery';
+import $ from 'jquery';
+window.jQuery = $;
+window.$ = $;
 import 'datatables.net';
 import '../../assets/styles/datatables-local.css';
 
@@ -79,6 +81,14 @@ function authHeaders() {
   return token ? { Authorization: `Bearer ${token}` } : {};
 }
 
+// Helper: extraer datos de respuesta envuelta {success: true, data: [...]} o array directo
+function extractData(json) {
+  if (Array.isArray(json)) return json;
+  if (json && json.data && Array.isArray(json.data)) return json.data;
+  if (json && Array.isArray(json)) return json;
+  return [];
+}
+
 async function init() {
   await cargarBarridos();
   await cargarTodosLosDatos();
@@ -100,7 +110,7 @@ async function cargarBarridos() {
   try {
     const result = await conteosService.list({ limit: 100 });
     const select = document.getElementById('filtroBarrido');
-    const barridos = result.data || [];
+    const barridos = extractData(result);
     barridos.forEach(b => {
       const opt = document.createElement('option');
       opt.value = b.id;
@@ -135,7 +145,7 @@ async function cargarTablaBarrido(barridoId) {
       throw new Error(errData.error?.message || `Error ${resp.status} cargando tabla`);
     }
     const json = await resp.json();
-    const rows = json.data || json || [];
+    const rows = extractData(json);
 
     container.innerHTML = `
       <table id="tablaBarrido" class="data-table display" style="width:100%">
@@ -185,7 +195,7 @@ async function cargarTablaInvSolicitud() {
       throw new Error(errData.error?.message || `Error ${resp.status} cargando tabla`);
     }
     const json = await resp.json();
-    const data = json.data || json || [];
+    const data = extractData(json);
 
     container.innerHTML = `
       <table id="tablaInvSolicitud" class="data-table display" style="width:100%">
@@ -219,7 +229,8 @@ async function cargarGraficoInventariador() {
       headers: authHeaders(),
     });
     if (!resp.ok) throw new Error('Error cargando gráfico inventariador');
-    const data = await resp.json();
+    const json = await resp.json();
+    const data = extractData(json);
 
     const chartDom = document.getElementById('graficoInventariador');
     const myChart = echarts.init(chartDom);
@@ -245,7 +256,8 @@ async function cargarGraficoAlmacen() {
       headers: authHeaders(),
     });
     if (!resp.ok) throw new Error('Error cargando gráfico almacén');
-    const data = await resp.json();
+    const json = await resp.json();
+    const data = extractData(json);
 
     const chartDom = document.getElementById('graficoAlmacen');
     const myChart = echarts.init(chartDom);
@@ -271,7 +283,8 @@ async function cargarTopArticulos() {
       headers: authHeaders(),
     });
     if (!resp.ok) throw new Error('Error cargando top artículos');
-    const data = await resp.json();
+    const json = await resp.json();
+    const data = extractData(json);
 
     const chartDom = document.getElementById('graficoTopArticulos');
     const myChart = echarts.init(chartDom);
