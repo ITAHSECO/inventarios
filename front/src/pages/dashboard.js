@@ -15,6 +15,7 @@ const ROLE_MENU = {
     { label: 'Cargas Masivas', icon: '📁', hash: '#/admin/cargas' },
     { label: 'Campos de Captura', icon: '🧩', hash: '#/admin/config-captura' },
     { label: 'Solicitudes de Eliminación', icon: '🗑', hash: '#/admin/solicitudes-eliminacion' },
+    { label: 'Reportes Detallados', icon: '📈', hash: '#/reportes-detallado' },
     { label: 'Reportes', icon: '📊', hash: '#/reportes' },
   ],
   admin: [
@@ -24,6 +25,7 @@ const ROLE_MENU = {
     { label: 'Cargas Masivas', icon: '📁', hash: '#/admin/cargas' },
     { label: 'Campos de Captura', icon: '🧩', hash: '#/admin/config-captura' },
     { label: 'Solicitudes de Eliminación', icon: '🗑', hash: '#/admin/solicitudes-eliminacion' },
+    { label: 'Reportes Detallados', icon: '📈', hash: '#/reportes-detallado' },
     { label: 'Reportes', icon: '📊', hash: '#/reportes' },
   ],
   inventariador: [

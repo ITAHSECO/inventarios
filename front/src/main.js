@@ -11,6 +11,7 @@ import { renderConfigCaptura } from './pages/admin/configcaptura.js';
 import { renderSolicitudesEliminacion } from './pages/admin/solicitudes-eliminacion.js';
 import { renderCaptura } from './pages/inventariador/captura.js';
 import { renderReportes } from './pages/reportes/reportes.js';
+import { renderReporteDetallado } from './pages/reportes/reporte-detallado.js';
 
 const app = document.getElementById('app');
 
@@ -48,6 +49,7 @@ const routes = {
   '/admin/solicitudes-eliminacion': requireAuth(renderSolicitudesEliminacion),
   '/captura': requireAuth(renderCaptura),
   '/reportes': requireAuth(renderReportes),
+  '/reportes-detallado': requireAuth(renderReporteDetallado),
 };
 
 function router() {

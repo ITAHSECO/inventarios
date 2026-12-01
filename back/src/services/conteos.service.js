@@ -243,6 +243,19 @@ class ConteosService {
 
   async exportCsv({ barrido_id, barrido }) {
     logger.info({ barrido_id, barrido }, '[ConteosService] ExportCsv');
+
+    // REGLAS DE NEGOCIO: no exportar si hay solicitudes pendientes
+    const { data: pendientes, error: solError } = await supabaseAdmin
+      .from('captura_inventario_conteos')
+      .select('id', { head: true })
+      .eq('solicita_eliminacion', true)
+      .limit(1);
+
+    if (solError) throw ApiError.internal(solError.message);
+    if (pendientes && pendientes.length > 0) {
+      throw ApiError.conflict('No se puede exportar: existen solicitudes de eliminación pendientes de revisión por administrador');
+    }
+
     let query = supabaseAdmin
       .from('captura_inventario_conteos')
       .select(`
