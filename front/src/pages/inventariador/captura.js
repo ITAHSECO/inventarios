@@ -400,7 +400,7 @@ async function searchCodigo(codigo) {
   const datalist = document.getElementById('codigo-options');
 
   try {
-    const result = await planillasService.list({ barrido: currentBarrido, search: codigo, limit: 10 });
+    const result = await planillasService.list({ barrido_id: currentBarridoId, barrido: currentBarrido, search: codigo, limit: 10 });
     const matches = result.data || [];
 
     const uniqueByCodigo = [];

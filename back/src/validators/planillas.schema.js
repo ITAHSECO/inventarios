@@ -44,6 +44,7 @@ const listPlanillasSchema = z.object({
   query: z.object({
     page: z.coerce.number().int().positive().default(1),
     limit: z.coerce.number().int().positive().max(100).default(25),
+    barrido_id: z.coerce.number().int().positive().optional(),
     barrido: z.string().optional(),
     id_alm: z.string().optional(),
     search: z.string().optional(),

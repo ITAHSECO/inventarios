@@ -16,7 +16,9 @@ const config = {
   },
   rateLimit: {
     windowMs: parseInt(process.env.RATE_LIMIT_WINDOW_MS, 10) || 900000,
-    maxRequests: parseInt(process.env.RATE_LIMIT_MAX_REQUESTS, 10) || 100,
+    // Cupo alto: la captura en campo hace varias peticiones por artículo
+    // (buscar planilla + crear conteo + recargar conteos recientes).
+    maxRequests: parseInt(process.env.RATE_LIMIT_MAX_REQUESTS, 10) || 1000,
     authMax: parseInt(process.env.RATE_LIMIT_AUTH_MAX, 10) || 20,
   },
 };

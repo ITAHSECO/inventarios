@@ -40,7 +40,7 @@ class ReportesDetalladosService {
     let query = supabaseAdmin
       .from('captura_inventario_conteos')
       .select('*')
-      .eq('estado', 'activo')
+      .eq('estado_conteo', 'activo')
       .order('codigo', { ascending: true });
 
     if (barrido_id) query = query.eq('barrido_id', barrido_id);
@@ -83,7 +83,7 @@ class ReportesDetalladosService {
     let query = supabaseAdmin
       .from('captura_inventario_conteos')
       .select('inventariador_id, perfiles:inventariador_id (username, nombres, apellidos)')
-      .eq('estado', 'activo');
+      .eq('estado_conteo', 'activo');
 
     if (barrido_id) query = query.eq('barrido_id', barrido_id);
 
@@ -105,7 +105,7 @@ class ReportesDetalladosService {
     let query = supabaseAdmin
       .from('captura_inventario_conteos')
       .select('almacen')
-      .eq('estado', 'activo')
+      .eq('estado_conteo', 'activo')
       .not('almacen', 'is', null);
 
     if (barrido_id) query = query.eq('barrido_id', barrido_id);
@@ -129,7 +129,7 @@ class ReportesDetalladosService {
     let query = supabaseAdmin
       .from('captura_inventario_conteos')
       .select('codigo, descripcion, conteo')
-      .eq('estado', 'activo');
+      .eq('estado_conteo', 'activo');
 
     if (barrido_id) query = query.eq('barrido_id', barrido_id);
 

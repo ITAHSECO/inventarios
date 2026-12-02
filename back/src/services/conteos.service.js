@@ -267,7 +267,7 @@ class ConteosService {
     if (barrido) query = query.eq('barrido', barrido.toUpperCase().trim());
 
     // Solo exportar conteos activos (desactivados y eliminados no aparecen en CSV)
-    query = query.eq('estado', 'activo');
+    query = query.eq('estado_conteo', 'activo');
 
     const { data, error } = await query.order('created_at', { ascending: true });
 
@@ -367,7 +367,7 @@ class ConteosService {
       // Desactivado lógico (queda para auditoría, no aparece en export CSV)
       const { error } = await supabaseAdmin
         .from('captura_inventario_conteos')
-        .update({ estado: 'desactivado', solicita_eliminacion: false })
+        .update({ estado_conteo: 'desactivado', solicita_eliminacion: false })
         .eq('id', id);
 
       if (error) throw ApiError.internal(error.message);
@@ -378,7 +378,7 @@ class ConteosService {
       // Rechazar: quitar la solicitud, queda como activo
       const { error } = await supabaseAdmin
         .from('captura_inventario_conteos')
-        .update({ solicita_eliminacion: false, estado: 'activo' })
+        .update({ solicita_eliminacion: false, estado_conteo: 'activo' })
         .eq('id', id);
 
       if (error) throw ApiError.internal(error.message);

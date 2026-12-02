@@ -58,6 +58,17 @@ class BarridosService {
 
   async update(id, updates) {
     logger.info({ id, updates }, '[BarridosService] Update');
+
+    // Nombre actual: si cambia, hay que propagarlo a las tablas que
+    // referencian el barrido por NOMBRE (planillasinventario no tiene
+    // barrido_id poblado, y los conteos legacy solo guardan el nombre).
+    const { data: actual, error: findError } = await supabaseAdmin
+      .from('barridos')
+      .select('id, nombre')
+      .eq('id', id)
+      .single();
+    if (findError || !actual) throw ApiError.notFound('Barrido no encontrado');
+
     const allowed = {};
     if (updates.nombre !== undefined) allowed.nombre = updates.nombre;
     if (updates.estado !== undefined) allowed.estado = updates.estado;
@@ -77,6 +88,32 @@ class BarridosService {
       throw ApiError.internal(error.message);
     }
     if (!data) throw ApiError.notFound('Barrido no encontrado');
+
+    // Propagar el cambio de nombre a las tablas hijas que referencian por nombre
+    if (updates.nombre !== undefined && data.nombre !== actual.nombre) {
+      const viejo = actual.nombre.toUpperCase().trim();
+      const nuevo = data.nombre.toUpperCase().trim();
+
+      const [planillasRes, conteosRes] = await Promise.all([
+        supabaseAdmin
+          .from('planillasinventario')
+          .update({ barrido: nuevo })
+          .eq('barrido', viejo),
+        supabaseAdmin
+          .from('captura_inventario_conteos')
+          .update({ barrido: nuevo })
+          .eq('barrido', viejo),
+      ]);
+
+      if (planillasRes.error) {
+        logger.error({ error: planillasRes.error }, '[BarridosService] Error propagando nombre a planillasinventario');
+      }
+      if (conteosRes.error) {
+        logger.error({ error: conteosRes.error }, '[BarridosService] Error propagando nombre a captura_inventario_conteos');
+      }
+      logger.info({ viejo, nuevo }, '[BarridosService] Nombre propagado a tablas hijas');
+    }
+
     return data;
   }
 

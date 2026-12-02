@@ -13,30 +13,49 @@ function normalizeDate(val) {
 }
 
 class PlanillasService {
-  async list({ page, limit, barrido, id_alm, search }) {
-    let query = supabaseAdmin.from('planillasinventario').select('*', { count: 'exact' });
-
-    if (barrido) query = query.eq('barrido', barrido.toUpperCase().trim());
-    if (id_alm) query = query.eq('id_alm', id_alm.toUpperCase().trim());
-    if (search) {
-      query = query.or(`codigo.ilike.%${search}%,descripcion.ilike.%${search}%,cod_fab.ilike.%${search}%`);
-    }
-
+  async list({ page, limit, barrido_id, barrido, id_alm, search }) {
     const from = (page - 1) * limit;
     const to = from + limit - 1;
 
-    const { data, error, count } = await query
-      .order('barrido')
-      .order('codigo')
-      .range(from, to);
+    const run = async (filtrarPorId) => {
+      let query = supabaseAdmin.from('planillasinventario').select('*', { count: 'exact' });
 
-    if (error) throw ApiError.internal(error.message);
+      // Preferir el enlace por ID: es inmune a los renombres de barrido.
+      // `barrido` (nombre de texto) queda como respaldo para las filas
+      // antiguas que todavía no tienen barrido_id.
+      if (filtrarPorId && barrido_id) {
+        query = query.eq('barrido_id', barrido_id);
+      } else if (barrido) {
+        query = query.eq('barrido', barrido.toUpperCase().trim());
+      }
+      if (id_alm) query = query.eq('id_alm', id_alm.toUpperCase().trim());
+      if (search) {
+        query = query.or(`codigo.ilike.%${search}%,descripcion.ilike.%${search}%,cod_fab.ilike.%${search}%`);
+      }
+
+      const { data, error, count } = await query
+        .order('barrido')
+        .order('codigo')
+        .range(from, to);
+
+      if (error) throw ApiError.internal(error.message);
+      return { data: data || [], total: count };
+    };
+
+    // Si el filtro por ID no trae nada (planillas todavía sin barrido_id,
+    // ver migración auto_017), se reintenta por nombre para no dejar la
+    // captura sin resultados.
+    let res = await run(true);
+    if (barrido_id && res.data.length === 0 && barrido) {
+      const porNombre = await run(false);
+      if (porNombre.data.length > 0) res = porNombre;
+    }
 
     // Deduplicar por codigo cuando hay busqueda (mismo articulo, distinto almacén/serie)
-    let deduped = data;
-    if (search && data.length > 0) {
+    let deduped = res.data;
+    if (search && deduped.length > 0) {
       const seen = new Map();
-      for (const row of data) {
+      for (const row of deduped) {
         if (!seen.has(row.codigo)) {
           seen.set(row.codigo, row);
         }
@@ -44,7 +63,7 @@ class PlanillasService {
       deduped = [...seen.values()];
     }
 
-    return { data: deduped, total: count };
+    return { data: deduped, total: res.total };
   }
 
   async getById(id) {
@@ -72,8 +91,21 @@ class PlanillasService {
 
   async bulkCreate(barrido, planillas) {
     logger.info({ barrido, count: planillas.length }, '[PlanillasService] Bulk create');
+    const nombreBarrido = barrido.toUpperCase().trim();
+
+    // Enlazar las planillas por barrido_id (no solo por el texto del
+    // nombre) para que un renombre posterior no rompa la captura.
+    let barridoId = null;
+    const { data: barridoRow } = await supabaseAdmin
+      .from('barridos')
+      .select('id')
+      .eq('nombre', nombreBarrido)
+      .limit(1);
+    if (barridoRow && barridoRow.length > 0) barridoId = barridoRow[0].id;
+
     const rows = planillas.map(p => ({
-      barrido: barrido.toUpperCase().trim(),
+      barrido_id: barridoId,
+      barrido: nombreBarrido,
       id_alm: p.id_alm ? p.id_alm.toUpperCase().trim() : null,
       id_marca: p.id_marca ? p.id_marca.toUpperCase().trim() : null,
       id_categoria: p.id_categoria ? p.id_categoria.toUpperCase().trim() : null,

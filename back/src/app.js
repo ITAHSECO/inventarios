@@ -12,6 +12,11 @@ const routes = require('./routes');
 
 const app = express();
 
+// Render corre detrás de un proxy: sin esto req.ip sería la IP del proxy
+// (compartida por todos los usuarios) y el rate limit agotaría un único
+// cupo colectivo. Con trust proxy, req.ip usa X-Forwarded-For (IP real).
+app.set('trust proxy', 1);
+
 app.use(helmet({
   crossOriginResourcePolicy: { policy: 'cross-origin' },
 }));
