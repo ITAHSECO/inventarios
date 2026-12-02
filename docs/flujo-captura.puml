@@ -1,0 +1,120 @@
+@startuml
+title Flujo de captura de un conteo de inventario
+
+skinparam ActivityFontSize 13
+skinparam ArrowColor #334155
+skinparam BackgroundColor white
+
+start
+
+:Inventariador inicia sesion en la aplicacion;
+
+:Carga la pantalla "Captura de Inventario";
+
+:Obtiene en paralelo:
+- Barridos asignados al usuario
+- Presentaciones (CUNIDAD)
+- Configuracion de campos (admin)
+- Almacenes, Marcas y Estados;
+
+if (Tiene barridos asignados?) then (no)
+  :Mostrar aviso "No hay barridos disponibles";
+  stop
+endif
+
+:Mostrar el selector "Seleccione barrido";
+
+:El usuario elige un barrido;
+
+:Se muestra el formulario y la seccion
+"Mis Conteos Recientes";
+
+partition "Captura del articulo" {
+  :El usuario escribe el Codigo;
+  :Espera 400 ms (busqueda con debounce);
+  :Busca el codigo en la planilla del
+  barrido (codigo o cod. fab.);
+
+  if (Coincidencia exacta?) then (si)
+    :Autollenar Codigo, Descripcion
+    (solo lectura) y Presentacion;
+    if (Maneja Serie/Lote?) then (si)
+      :Exigir Lote/Serie (y Vencimiento
+      segun configuracion);
+    endif
+  elseif (Varias coincidencias?) then (si)
+    :Mostrar opciones en la lista;
+    :El usuario elige y completa
+    la descripcion;
+  else (no)
+    :Aviso "Codigo no encontrado";
+    :El usuario escribe la descripcion
+    manualmente;
+  endif
+
+  :Completar los campos: Presentacion,
+  Ubicacion, Conteo, Almacen, Marca,
+  Estado, Unidades por presentacion
+  (si aplica), Lote/Serie y Nota;
+
+  :Clic en "Registrar";
+}
+
+partition "Validacion en el navegador" {
+  if (Hay barrido activo?) then (no)
+    :Error "Debe seleccionar un barrido";
+    stop
+  endif
+
+  if (Validacion segun configuracion del admin OK?) then (no)
+    :Mostrar el mensaje de error y
+    volver al formulario;
+    stop
+  endif
+
+  :Validaciones siempre obligatorias:
+  Codigo, Ubicacion y Conteo (entero >= 0);
+}
+
+partition "Backend  POST /api/conteos" {
+  :Exige barrido + codigo;
+
+  :Calcula conteo_base:
+  si Presentacion != UNIDAD y hay factor:
+  conteo_base = Conteo * Unidades por presentacion;
+  en otro caso: conteo_base = Conteo;
+
+  :Inserta en captura_inventario_conteos
+  (inventariador, estado = 'activo',
+  serie_lote = '-' si no aplica);
+
+  if (Insert correcto?) then (no)
+    :Devolver error y mostrarlo;
+    stop
+  endif
+
+  :Devolver el conteo creado;
+}
+
+:Mostrar "Conteo registrado exitosamente";
+
+:Limpiar el formulario y enfocar el Codigo;
+
+:Recargar "Mis Conteos Recientes";
+
+:Repetir el proceso para el
+siguiente articulo;
+
+partition "Correccion / eliminacion" {
+  if (Desea eliminar un conteo registrado?) then (si)
+    :Clic en el icono de papelera;
+    :Confirmar la solicitud;
+    :Marca solicita_eliminacion = true;
+    :Aparece el badge "Pendiente de revision";
+    :El administrador revisa: eliminar,
+    desactivar o rechazar;
+  endif
+}
+
+stop
+@enduml
