@@ -11,28 +11,28 @@ class ReportesDetalladosController {
 
   async inventariadorSolicitudes(req, res, next) {
     try {
-      const data = await reportesDetalladosService.inventariadorSolicitudes();
+      const data = await reportesDetalladosService.inventariadorSolicitudes(req.query);
       return success(res, data);
     } catch (error) { next(error); }
   }
 
   async capturasPorInventariador(req, res, next) {
     try {
-      const data = await reportesDetalladosService.capturasPorInventariador();
+      const data = await reportesDetalladosService.capturasPorInventariador(req.query);
       return success(res, data);
     } catch (error) { next(error); }
   }
 
   async capturasPorAlmacen(req, res, next) {
     try {
-      const data = await reportesDetalladosService.capturasPorAlmacen();
+      const data = await reportesDetalladosService.capturasPorAlmacen(req.query);
       return success(res, data);
     } catch (error) { next(error); }
   }
 
   async topArticulos(req, res, next) {
     try {
-      const data = await reportesDetalladosService.topArticulos();
+      const data = await reportesDetalladosService.topArticulos(req.query);
       return success(res, data);
     } catch (error) { next(error); }
   }

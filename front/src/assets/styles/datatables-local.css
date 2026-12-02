@@ -1,4 +1,7 @@
 /* DataTables esencial - estilo local para evitar dependencia CDN */
+/* Compatible con DataTables v3 (clases dt-*) */
+
+/* --- Tabla base --- */
 table.data-table {
   width: 100%;
   border-collapse: collapse;
@@ -37,60 +40,31 @@ table.data-table tbody tr:hover {
   overflow: hidden;
 }
 
-.data-table_wrapper {
-  overflow-x: auto;
+/* --- Contenedor y controles (DataTables v3: clases dt-*) --- */
+.dt-container {
   margin-top: 1rem;
 }
 
-.paging_simple_numbers .pagination {
+.dt-container .dt-top,
+.dt-container .dt-bottom {
   display: flex;
-  justify-content: center;
-  gap: 0.5rem;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.75rem;
+}
+
+.dt-container .dt-top {
+  margin-bottom: 0.75rem;
+}
+
+.dt-container .dt-bottom {
   margin-top: 0.75rem;
 }
 
-.paging_simple_numbers .pagination a,
-.paging_simple_numbers .pagination span {
-  display: inline-block;
-  padding: 0.375rem 0.75rem;
-  margin: 0 0.125rem;
-  border: 1px solid #cbd5e1;
-  border-radius: 0.375rem;
-  color: #334155;
-  text-decoration: none;
-  font-size: 0.875rem;
-}
-
-.paging_simple_numbers .pagination a.current,
-.paging_simple_numbers .pagination a.paginate_button.current {
-  background-color: #4f46e5;
-  color: white;
-  border-color: #4f46e5;
-}
-
-.paging_simple_numbers .pagination a:hover:not(.current) {
-  background-color: #e2e8f0;
-  border-color: #94a3b8;
-}
-
-.paging_simple_numbers .pagination .paginate_button.disabled,
-.paging_simple_numbers .pagination .paginate_button.disabled:hover {
-  border-color: #cbd5e1;
-  color: #94a3b8;
-  background: transparent;
-  cursor: not-allowed;
-}
-
-.dataTables_length,
-.dataTables_filter {
-  margin-bottom: 1rem;
-  display: flex;
-  align-items: center;
-  gap: 0.5rem;
-}
-
-.dataTables_length label,
-.dataTables_filter label {
+.dt-container .dt-search,
+.dt-container .dt-length,
+.dt-container .dt-info {
   display: flex;
   align-items: center;
   gap: 0.5rem;
@@ -98,11 +72,61 @@ table.data-table tbody tr:hover {
   color: #64748b;
 }
 
-.dataTables_length select,
-.dataTables_filter input {
+.dt-container .dt-search input,
+.dt-container .dt-length select {
   padding: 0.375rem 0.75rem;
   border: 1px solid #cbd5e1;
   border-radius: 0.375rem;
   font-size: 0.875rem;
   color: #334155;
+  background: #fff;
+}
+
+.dt-container .dt-paging {
+  display: flex;
+  gap: 0.25rem;
+}
+
+.dt-container .dt-paging-button {
+  padding: 0.375rem 0.75rem;
+  border: 1px solid #cbd5e1;
+  border-radius: 0.375rem;
+  background: #fff;
+  color: #334155;
+  font-size: 0.875rem;
+  cursor: pointer;
+}
+
+.dt-container .dt-paging-button:hover:not(:disabled) {
+  background: #e2e8f0;
+  border-color: #94a3b8;
+}
+
+.dt-container .dt-paging-button.current {
+  background: #4f46e5;
+  color: #fff;
+  border-color: #4f46e5;
+}
+
+.dt-container .dt-paging-button:disabled {
+  color: #94a3b8;
+  cursor: not-allowed;
+  background: transparent;
+}
+
+/* --- Indicadores de ordenamiento --- */
+table.data-table thead th.dt-orderable-asc,
+table.data-table thead th.dt-orderable-desc {
+  cursor: pointer;
+  user-select: none;
+}
+
+table.data-table thead th.dt-ordering-asc::after {
+  content: " \25B2";
+  font-size: 0.7em;
+}
+
+table.data-table thead th.dt-ordering-desc::after {
+  content: " \25BC";
+  font-size: 0.7em;
 }
