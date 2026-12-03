@@ -1,6 +1,7 @@
 const { supabaseAdmin } = require('../config/supabase');
 const ApiError = require('../utils/ApiError');
 const logger = require('../utils/logger');
+const fetchAll = require('../utils/fetchAll');
 
 class ReportesDetalladosService {
   /**
@@ -37,32 +38,38 @@ class ReportesDetalladosService {
 
   async conteosPorBarrido({ barrido_id } = {}) {
     logger.info({ barrido_id }, '[ReportesDetallados] conteosPorBarrido');
-    let query = supabaseAdmin
-      .from('captura_inventario_conteos')
-      .select('*')
-      .eq('estado_conteo', 'activo')
-      .order('codigo', { ascending: true });
+    const data = await fetchAll(({ from, to, count }) => {
+      let query = supabaseAdmin
+        .from('captura_inventario_conteos')
+        .select('*', count ? { count: 'exact' } : undefined)
+        .eq('estado_conteo', 'activo');
 
-    if (barrido_id) query = query.eq('barrido_id', barrido_id);
+      if (barrido_id) query = query.eq('barrido_id', barrido_id);
 
-    const { data, error } = await query;
-    if (error) throw ApiError.internal(error.message);
-    return this._conDescripciones(data || []);
+      return query
+        .order('codigo', { ascending: true })
+        .order('id', { ascending: true })
+        .range(from, to);
+    });
+
+    return this._conDescripciones(data);
   }
 
   async inventariadorSolicitudes({ barrido_id } = {}) {
-    let query = supabaseAdmin
-      .from('captura_inventario_conteos')
-      .select(`
-        inventariador_id,
-        solicita_eliminacion,
-        perfiles:inventariador_id (username, nombres, apellidos)
-      `);
+    const data = await fetchAll(({ from, to, count }) => {
+      let query = supabaseAdmin
+        .from('captura_inventario_conteos')
+        .select(
+          `inventariador_id,
+           solicita_eliminacion,
+           perfiles:inventariador_id (username, nombres, apellidos)`,
+          count ? { count: 'exact' } : undefined
+        );
 
-    if (barrido_id) query = query.eq('barrido_id', barrido_id);
+      if (barrido_id) query = query.eq('barrido_id', barrido_id);
 
-    const { data, error } = await query;
-    if (error) throw ApiError.internal(error.message);
+      return query.order('id', { ascending: true }).range(from, to);
+    });
 
     const mapa = {};
     (data || []).forEach((c) => {
@@ -80,15 +87,19 @@ class ReportesDetalladosService {
   }
 
   async capturasPorInventariador({ barrido_id } = {}) {
-    let query = supabaseAdmin
-      .from('captura_inventario_conteos')
-      .select('inventariador_id, perfiles:inventariador_id (username, nombres, apellidos)')
-      .eq('estado_conteo', 'activo');
+    const data = await fetchAll(({ from, to, count }) => {
+      let query = supabaseAdmin
+        .from('captura_inventario_conteos')
+        .select(
+          'inventariador_id, perfiles:inventariador_id (username, nombres, apellidos)',
+          count ? { count: 'exact' } : undefined
+        )
+        .eq('estado_conteo', 'activo');
 
-    if (barrido_id) query = query.eq('barrido_id', barrido_id);
+      if (barrido_id) query = query.eq('barrido_id', barrido_id);
 
-    const { data, error } = await query;
-    if (error) throw ApiError.internal(error.message);
+      return query.order('id', { ascending: true }).range(from, to);
+    });
 
     const mapa = {};
     (data || []).forEach((c) => {
@@ -102,18 +113,19 @@ class ReportesDetalladosService {
   }
 
   async capturasPorAlmacen({ barrido_id } = {}) {
-    let query = supabaseAdmin
-      .from('captura_inventario_conteos')
-      .select('almacen')
-      .eq('estado_conteo', 'activo')
-      .not('almacen', 'is', null);
+    const data = await fetchAll(({ from, to, count }) => {
+      let query = supabaseAdmin
+        .from('captura_inventario_conteos')
+        .select('almacen', count ? { count: 'exact' } : undefined)
+        .eq('estado_conteo', 'activo')
+        .not('almacen', 'is', null);
 
-    if (barrido_id) query = query.eq('barrido_id', barrido_id);
+      if (barrido_id) query = query.eq('barrido_id', barrido_id);
 
-    const { data, error } = await query;
-    if (error) throw ApiError.internal(error.message);
+      return query.order('id', { ascending: true }).range(from, to);
+    });
 
-    const rows = await this._conDescripciones(data || []);
+    const rows = await this._conDescripciones(data);
     const mapa = {};
     rows.forEach((r) => {
       const key = r.almacen_descripcion || r.almacen || 'Sin almacén';
@@ -126,15 +138,16 @@ class ReportesDetalladosService {
   }
 
   async topArticulos({ barrido_id } = {}) {
-    let query = supabaseAdmin
-      .from('captura_inventario_conteos')
-      .select('codigo, descripcion, conteo')
-      .eq('estado_conteo', 'activo');
+    const data = await fetchAll(({ from, to, count }) => {
+      let query = supabaseAdmin
+        .from('captura_inventario_conteos')
+        .select('codigo, descripcion, conteo', count ? { count: 'exact' } : undefined)
+        .eq('estado_conteo', 'activo');
 
-    if (barrido_id) query = query.eq('barrido_id', barrido_id);
+      if (barrido_id) query = query.eq('barrido_id', barrido_id);
 
-    const { data, error } = await query;
-    if (error) throw ApiError.internal(error.message);
+      return query.order('id', { ascending: true }).range(from, to);
+    });
 
     const mapa = {};
     (data || []).forEach((c) => {

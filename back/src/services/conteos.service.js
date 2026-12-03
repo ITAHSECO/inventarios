@@ -1,6 +1,7 @@
 const { supabaseAdmin } = require('../config/supabase');
 const ApiError = require('../utils/ApiError');
 const logger = require('../utils/logger');
+const fetchAll = require('../utils/fetchAll');
 
 class ConteosService {
   async list({ page, limit, barrido, codigo, inventariador_id, search }) {
@@ -256,23 +257,29 @@ class ConteosService {
       throw ApiError.conflict('No se puede exportar: existen solicitudes de eliminación pendientes de revisión por administrador');
     }
 
-    let query = supabaseAdmin
-      .from('captura_inventario_conteos')
-      .select(`
-        *,
-        perfiles:inventariador_id (nombres, apellidos, username)
-      `);
+    // Traer TODAS las filas en lotes: Supabase REST corta en
+    // `max-rows` (1000) y sin paginar el CSV saldría incompleto.
+    const data = await fetchAll(({ from, to, count }) => {
+      let query = supabaseAdmin
+        .from('captura_inventario_conteos')
+        .select(
+          `*, perfiles:inventariador_id (nombres, apellidos, username)`,
+          count ? { count: 'exact' } : undefined
+        );
 
-    if (barrido_id) query = query.eq('barrido_id', barrido_id);
-    if (barrido) query = query.eq('barrido', barrido.toUpperCase().trim());
+      if (barrido_id) query = query.eq('barrido_id', barrido_id);
+      if (barrido) query = query.eq('barrido', barrido.toUpperCase().trim());
 
-    // Solo exportar conteos activos (desactivados y eliminados no aparecen en CSV)
-    query = query.eq('estado_conteo', 'activo');
+      // Solo exportar conteos activos (desactivados y eliminados no aparecen en CSV)
+      query = query.eq('estado_conteo', 'activo');
 
-    const { data, error } = await query.order('created_at', { ascending: true });
+      return query
+        .order('created_at', { ascending: true })
+        .order('id', { ascending: true })
+        .range(from, to);
+    });
 
-    if (error) throw ApiError.internal(error.message);
-    if (!data || data.length === 0) return [];
+    if (data.length === 0) return [];
 
     // ------------------------------------------------------------
     // Mapear códigos de almacen y estado a sus descripciones
@@ -315,26 +322,30 @@ class ConteosService {
 
   async listarSolicitudesEliminacion() {
     logger.info('[ConteosService] ListarSolicitudesEliminacion');
-    const { data, error } = await supabaseAdmin
-      .from('captura_inventario_conteos')
-      .select(`
-        id,
-        barrido,
-        codigo,
-        descripcion,
-        ubicacion,
-        conteo,
-        cunidad,
-        estado,
-        solicita_eliminacion,
-        created_at,
-        perfiles:inventariador_id (username, nombres, apellidos)
-      `)
-      .eq('solicita_eliminacion', true)
-      .order('created_at', { ascending: true });
+    const data = await fetchAll(({ from, to, count }) =>
+      supabaseAdmin
+        .from('captura_inventario_conteos')
+        .select(
+          `id,
+           barrido,
+           codigo,
+           descripcion,
+           ubicacion,
+           conteo,
+           cunidad,
+           estado,
+           solicita_eliminacion,
+           created_at,
+           perfiles:inventariador_id (username, nombres, apellidos)`,
+          count ? { count: 'exact' } : undefined
+        )
+        .eq('solicita_eliminacion', true)
+        .order('created_at', { ascending: true })
+        .order('id', { ascending: true })
+        .range(from, to)
+    );
 
-    if (error) throw ApiError.internal(error.message);
-    return data || [];
+    return data;
   }
 
   async aprobarEliminacion(id, accion, adminId) {

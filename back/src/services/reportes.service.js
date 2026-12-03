@@ -1,5 +1,6 @@
 const { supabaseAdmin } = require('../config/supabase');
 const ApiError = require('../utils/ApiError');
+const fetchAll = require('../utils/fetchAll');
 
 class ReportesService {
   async resumenDiferencias({ barrido, id_alm, page, limit }) {
@@ -23,17 +24,24 @@ class ReportesService {
   }
 
   async dashboard() {
-    const { data: conteos, error: conteosError } = await supabaseAdmin
-      .from('captura_inventario_conteos')
-      .select('id, conteo, modificado_por_supervisor');
+    // Ambas consultas van en lotes: Supabase REST corta en `max-rows`
+    // (1000) y sin paginar los totales del dashboard saldrían mal
+    // (p. ej. 1000 planillas en vez de 11709).
+    const conteos = await fetchAll(({ from, to, count }) =>
+      supabaseAdmin
+        .from('captura_inventario_conteos')
+        .select('id, conteo, modificado_por_supervisor', count ? { count: 'exact' } : undefined)
+        .order('id', { ascending: true })
+        .range(from, to)
+    );
 
-    if (conteosError) throw ApiError.internal(conteosError.message);
-
-    const { data: planillas, error: planillasError } = await supabaseAdmin
-      .from('planillasinventario')
-      .select('id, existencia, barrido, id_alm');
-
-    if (planillasError) throw ApiError.internal(planillasError.message);
+    const planillas = await fetchAll(({ from, to, count }) =>
+      supabaseAdmin
+        .from('planillasinventario')
+        .select('id, existencia, barrido, id_alm', count ? { count: 'exact' } : undefined)
+        .order('id', { ascending: true })
+        .range(from, to)
+    );
 
     const totalPlanillas = planillas.length;
     const totalConteos = conteos.length;
@@ -67,11 +75,17 @@ class ReportesService {
   }
 
   async getResumenDiferenciasCompleto(filters) {
-    const { data, error } = await supabaseAdmin
-      .from('vw_resumen_diferencias_inventario')
-      .select('*');
-
-    if (error) throw ApiError.internal(error.message);
+    // Vista con unión (un conteo puede repetirse por planilla), así que
+    // el orden lleva varias columnas para que las páginas no se solapen.
+    const data = await fetchAll(({ from, to, count }) =>
+      supabaseAdmin
+        .from('vw_resumen_diferencias_inventario')
+        .select('*', count ? { count: 'exact' } : undefined)
+        .order('codigo', { ascending: true })
+        .order('existencia', { ascending: true })
+        .order('id', { ascending: true })
+        .range(from, to)
+    );
 
     let filtered = data;
     if (filters.barrido) {
