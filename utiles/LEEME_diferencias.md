@@ -1,0 +1,121 @@
+# Post-proceso de diferencias (conteos vs sistema de almacén)
+
+Cruza lo que se **contó en campo** contra lo que **dice el sistema de almacén** y
+genera un reporte con las diferencias.
+
+```
+CSV de conteos (app)  +  EXEC QINVENTARIO_MINIMO (SQL Server LAN)  →  reporte_diferencias.xlsx
+```
+
+---
+
+## 1. Requisitos (una sola vez)
+
+```powershell
+pip install -r utiles/requirements.txt
+```
+
+* `pyodbc` + **ODBC Driver 17 for SQL Server** (para leer el sistema en la LAN)
+* `openpyxl` (para escribir el Excel; si falta, el script genera CSV en su lugar)
+
+## 2. Credenciales (una sola vez)
+
+```powershell
+copy utiles\.env.example utiles\.env
+```
+
+Abrir `utiles\.env` y completar `SQL_SERVER` y `SQL_DATABASE`.
+Si el servidor usa autenticación de SQL Server, poner `SQL_AUTH=sql` y el usuario/password.
+
+> `utiles\.env` está en `.gitignore`: **no se sube al repositorio**.
+
+## 3. Cómo se usa (cada vez)
+
+**Paso 1** — En la app, ir a *Barridos* → botón ⬇ **Descargar capturas (CSV)**.
+Guardar el archivo (ej. `conteos.csv`).
+
+**Paso 2** — Ejecutar:
+
+```powershell
+python utiles\diferencias.py C:\ruta\conteos.csv
+```
+
+El script conecta al SQL Server de la LAN, corre `EXEC QINVENTARIO_MINIMO`,
+cruza y escribe `reporte_diferencias.xlsx` **junto al CSV de conteos**.
+
+### Otras formas de ejecutarlo
+
+```powershell
+# Con el volcado del exec en un archivo (sin tocar SQL Server)
+python utiles\diferencias.py conteos.csv --sistema QINVENTARIO_MINIMO.csv
+
+# Con otro SP / servidor
+python utiles\diferencias.py conteos.csv --sp QINVENTARIO_MINIMO --server "MI_SERVIDOR\SQLEXPRESS" --database MiBase
+
+# Filtrar un barrido concreto
+python utiles\diferencias.py conteos.csv --barrido "INVENTARIO DICIEMBRE 2026"
+
+# Cambiar la ruta de salida
+python utiles\diferencias.py conteos.csv -o C:\reportes\diferencias.xlsx
+```
+
+---
+
+## 4. Qué cruza
+
+**Clave:** `Codigo + Serie/Lote + Almacén`.
+
+* El CSV de conteos ya trae las tres columnas (`Serie/Lote` con `-` cuando no hay,
+  `Almacen` como descripción).
+* El exec trae `CODIGO, SERIE_LOTE, ALMACEN, EXISTENCIA`.
+* Se normaliza: mayúsculas, espacios colapsados (el maestro trae dobles espacios),
+  ceros a la izquierda de la serie, y `0001 ↔ ALMACEN PRINCIPAL`.
+
+**Qué se compara:** `Conteo Base` (unidades) contra `EXISTENCIA` (unidades).
+
+> ⚠️ **No** se compara `Conteo` contra `EXISTENCIA`.
+> `EXISTENCIA` está en unidades; `Conteo` está en la presentación (cajas/unidades).
+> Verificado en datos reales: de las claves capturadas en `CAJA`, 84 coinciden con
+> `Conteo Base` y solo 7 con `Conteo`. Comparar `Conteo` habría dado ~643 diferencias falsas.
+
+## 5. Categorías del reporte
+
+| Estado | Significado |
+|---|---|
+| `IGUAL` | `Conteo Base` = `EXISTENCIA` |
+| `DIFERENCIA` | Los dos números existen y no coinciden (la columna `Diferencia` = Conteo Base − Existencia) |
+| `REVISAR_DUPLICADO` | Hay filas idénticas en la misma ubicación: posible doble captura. Se muestra el total sumado, pero hay que revisarlo a mano |
+| `SIN_SISTEMA` | Se contó algo que el sistema no lista con ese almacén/serie |
+| `SIN_CONTEO` | Está en el sistema y todavía no tiene conteo capturado |
+| `SIN_ALMACEN` | El conteo no tiene almacén y no se pudo resolver solo |
+
+**Hojas del Excel**
+
+* `RESUMEN` — fecha, archivos, y el conteo por categoría con la suma de diferencias.
+* `DIFERENCIAS` — `DIFERENCIA` + `REVISAR_DUPLICADO` + `SIN_ALMACEN`, de mayor a menor diferencia.
+* `SIN_SISTEMA` — contado, no está en el sistema.
+* `SIN_CONTEO` — en el sistema, sin conteo aún.
+* `TODO` — el cruce completo.
+
+## 6. Notas y casos especiales
+
+* **Almacén vacío en el conteo:** se intenta cruzar por `Codigo + Serie` si eso
+  apunta a un solo almacén; si no, queda en `SIN_ALMACEN`.
+* **Varias ubicaciones para la misma clave:** se suman los conteos y se anota en
+  `Observacion` (no es un error).
+* **Fila duplicada idéntica** (misma ubicación, mismo conteo): va a
+  `REVISAR_DUPLICADO` en vez de sumarse en silencio.
+* **`EXISTENCIA` con punto:** el sistema la trae como `DECIMAL(18,3)`, así que
+  `19.000` significa **19** (verificado con el código `00205-00` / serie `0426045`).
+  El script lo interpreta así.
+* **Presentación sin "unidades por presentación":** se anota en `Observacion`
+  porque el `Conteo Base` no habría convertido cajas a unidades.
+* **Solo conteos activos:** el CSV de la app ya excluye los desactivados y se
+  niega a descargarse si hay solicitudes de eliminación pendientes.
+
+## 7. Pendiente (fase posterior)
+
+* Afinar la estrategia para **códigos repetidos con variación caja ↔ unidad**
+  (detectados 7 pares, p. ej. `P-4185-100M` ↔ `P-4185-100MC`).
+* Endpoint `/api/analisis` + opción **Análisis** en el panel, para hacer este
+  cruce desde el navegador sin instalar Python.
