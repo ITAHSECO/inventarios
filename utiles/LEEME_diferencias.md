@@ -37,6 +37,21 @@ Guardar el archivo (ej. `conteos.csv`).
 **Paso 2** — Ejecutar:
 
 ```powershell
+python utiles\diferencias.py
+```
+
+**Sin argumentos abre una ventana gráfica** (tkinter, viene con Python):
+
+* *CSV de conteos* — el descargado de la app (obligatorio).
+* *CSV del sistema* — opcional; vacío = consultar SQL Server por `.env`.
+* *Barrido* — opcional, para filtrar por nombre.
+* *Reporte de salida* — opcional; vacío = junto al CSV de conteos.
+* Botón **Generar reporte** → corre en un hilo y muestra el log en la ventana.
+* Botón **Abrir reporte** → abre el Excel generado.
+
+### Modo línea de comandos
+
+```powershell
 python utiles\diferencias.py C:\ruta\conteos.csv
 ```
 
@@ -92,10 +107,21 @@ python utiles\diferencias.py conteos.csv -o C:\reportes\diferencias.xlsx
 **Hojas del Excel**
 
 * `RESUMEN` — fecha, archivos, y el conteo por categoría con la suma de diferencias.
+* `TOTALES` — dos tablas apiladas: **Por almacén** y **Por serie/lote**, con
+  `Filas`, `Conteo Base`, `Existencia`, `Diferencia`, `Filas con ambos`,
+  `Sin sistema`, `Sin conteo` y una fila `TOTAL` (ordenadas por magnitud de la
+  diferencia). `Conteo Base` incluye lo capturado aunque no esté en el sistema;
+  `Existencia` solo lo que cruzó; `Diferencia` solo se calcula sobre las filas
+  que tienen los dos números (`Filas con ambos` lo indica).
 * `DIFERENCIAS` — `DIFERENCIA` + `REVISAR_DUPLICADO` + `SIN_ALMACEN`, de mayor a menor diferencia.
 * `SIN_SISTEMA` — contado, no está en el sistema.
 * `SIN_CONTEO` — en el sistema, sin conteo aún.
 * `TODO` — el cruce completo.
+* `SIN_SISTEMA_SIN_ALMACEN` — re-chequeo de todos los `SIN_SISTEMA` cruzados
+  **por `Codigo + Serie` ignorando el almacén**: si el artículo sí existe en el
+  sistema pero en otro almacén, se muestra con `Existe en sistema = Si`, los
+  almacenes/ existencia del sistema y la diferencia; si tampoco existe, `No`.
+  Sirve para separar "de verdad no existe" de "está en el almacén equivocado".
 
 ## 6. Notas y casos especiales
 

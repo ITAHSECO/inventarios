@@ -7,7 +7,8 @@ contra la existencia que devuelve el sistema de almacen (EXEC QINVENTARIO_MINIMO
 y genera un reporte Excel con las categorias de diferencias.
 
 Uso:
-  python utiles/diferencias.py conteos.csv
+  python utiles/diferencias.py                         -> ventana grafica (tkinter)
+  python utiles/diferencias.py conteos.csv             -> linea de comandos
   python utiles/diferencias.py conteos.csv --sistema QINVENTARIO_MINIMO.csv
   python utiles/diferencias.py conteos.csv --sp QINVENTARIO_MINIMO --server SERVIDOR\\INSTANCIA
   python utiles/diferencias.py conteos.csv --barrido "INVENTARIO DICIEMBRE 2026"
@@ -211,7 +212,7 @@ def clave(codigo, serie, almacen):
     return "{}|{}|{}".format(norm_texto(codigo), norm_serie(serie), norm_almacen(almacen))
 
 
-def ejecutar_sp(config):
+def ejecutar_sp(config, log=print):
     """Ejecuta el SP en SQL Server y devuelve filas como dict."""
     if pyodbc is None:
         sys.exit(
@@ -237,7 +238,7 @@ def ejecutar_sp(config):
     else:
         partes.append("Trusted_Connection=yes")
 
-    print("Conectando a {} / {} ...".format(config["SQL_SERVER"], config["SQL_DATABASE"]))
+    log("Conectando a {} / {} ...".format(config["SQL_SERVER"], config["SQL_DATABASE"]))
     try:
         conn = pyodbc.connect(";".join(partes))
     except pyodbc.Error as e:
@@ -251,7 +252,7 @@ def ejecutar_sp(config):
             "  (o usa --sistema archivo.csv)".format(e)
         )
 
-    print("Ejecutando EXEC {} ...".format(sp))
+    log("Ejecutando EXEC {} ...".format(sp))
     try:
         cursor = conn.cursor()
         cursor.execute("EXEC {}".format(sp))
@@ -261,11 +262,11 @@ def ejecutar_sp(config):
         conn.close()
         sys.exit("Error al ejecutar EXEC {}:\n  {}".format(sp, e))
     conn.close()
-    print("Registros del sistema: {}".format(len(filas)))
+    log("Registros del sistema: {}".format(len(filas)))
     return filas
 
 
-def leer_sistema_csv(ruta):
+def leer_sistema_csv(ruta, log=print):
     """Lee un volcado manual del exec con columnas CODIGO,SERIE_LOTE,ALMACEN,EXISTENCIA."""
     with open(ruta, "r", encoding="utf-8-sig", newline="") as f:
         lector = csv.DictReader(f)
@@ -287,7 +288,7 @@ def leer_sistema_csv(ruta):
                 "ALMACEN": fila[mapa["almacen"]],
                 "EXISTENCIA": fila[mapa["existencia"]],
             })
-    print("Registros del sistema (archivo): {}".format(len(filas)))
+    log("Registros del sistema (archivo): {}".format(len(filas)))
     return filas
 
 
@@ -314,7 +315,7 @@ COLS_CONTEO = {
 }
 
 
-def leer_conteos(ruta, barrido_filtro=None):
+def leer_conteos(ruta, barrido_filtro=None, log=print):
     if not os.path.exists(ruta):
         sys.exit("No existe el CSV de conteos: {}".format(ruta))
 
@@ -347,11 +348,11 @@ def leer_conteos(ruta, barrido_filtro=None):
         filtro = norm_texto(barrido_filtro)
         antes = len(filas)
         filas = [r for r in filas if norm_texto(r.get("barrido", "")) == filtro]
-        print("Filtro de barrido {!r}: {} -> {} filas".format(barrido_filtro, antes, len(filas)))
+        log("Filtro de barrido {!r}: {} -> {} filas".format(barrido_filtro, antes, len(filas)))
         if not filas:
             sys.exit("Ningun registro coincide con el barrido {!r}.".format(barrido_filtro))
 
-    print("Registros de conteo: {}".format(len(filas)))
+    log("Registros de conteo: {}".format(len(filas)))
     return filas
 
 
@@ -486,11 +487,18 @@ def agrupar_conteos(filas):
 # ---------------------------------------------------------------------------
 # Cruce
 # ---------------------------------------------------------------------------
-def cruzar(grupos_conteo, sistema):
-    idx_codigo_serie = {}
+def indice_codigo_serie(sistema):
+    """Indice codigo|serie -> claves de sistema (para cruzar sin depender del almacen)."""
+    idx = {}
     for k in sistema:
         partes = k.split("|")
-        idx_codigo_serie.setdefault("{}|{}".format(partes[0], partes[1]), []).append(k)
+        idx.setdefault("{}|{}".format(partes[0], partes[1]), []).append(k)
+    return idx
+
+
+def cruzar(grupos_conteo, sistema, idx_codigo_serie=None):
+    if idx_codigo_serie is None:
+        idx_codigo_serie = indice_codigo_serie(sistema)
 
     resultados = []
     usadas = set()   # claves de sistema que ya tienen conteo (directo o por fallback)
@@ -626,7 +634,157 @@ def resumen(resultados):
     return tabla
 
 
-def escribir_excel(resultados, tabla, ruta, meta):
+COLUMNAS_TOTALES = [
+    ("grupo", "Grupo"),
+    ("filas", "Filas"),
+    ("base", "Conteo Base"),
+    ("existencia", "Existencia"),
+    ("diferencia", "Diferencia"),
+    ("ambos", "Filas con ambos"),
+    ("sin_sistema", "Sin sistema"),
+    ("sin_conteo", "Sin conteo"),
+]
+
+
+def armar_totales(resultados, campo):
+    """
+    Totales agrupados por `campo` ('almacen' o 'serie').
+
+    'Conteo Base' suma solo lo capturado, 'Existencia' solo lo que cruzo con el
+    sistema y 'Diferencia' solo las filas que tienen los dos numeros, por eso
+    tambien se devuelve 'Filas con ambos' para saber sobre cuantas filas se
+    calculo la diferencia.
+    """
+    grupos = {}
+    for r in resultados:
+        g = r.get(campo) or "(vacio)"
+        t = grupos.get(g)
+        if t is None:
+            t = {"grupo": g, "filas": 0, "base": 0.0, "existencia": 0.0,
+                 "diferencia": 0.0, "ambos": 0, "sin_sistema": 0, "sin_conteo": 0}
+            grupos[g] = t
+        t["filas"] += 1
+        if isinstance(r.get("base"), (int, float)):
+            t["base"] += r["base"]
+        if isinstance(r.get("existencia"), (int, float)):
+            t["existencia"] += r["existencia"]
+        if isinstance(r.get("diferencia"), (int, float)):
+            t["diferencia"] += r["diferencia"]
+            t["ambos"] += 1
+        if r["estado"] == "SIN_SISTEMA":
+            t["sin_sistema"] += 1
+        elif r["estado"] == "SIN_CONTEO":
+            t["sin_conteo"] += 1
+
+    filas = sorted(grupos.values(), key=lambda t: (-abs(t["diferencia"]), t["grupo"]))
+
+    total = {"grupo": "TOTAL", "filas": 0, "base": 0.0, "existencia": 0.0,
+             "diferencia": 0.0, "ambos": 0, "sin_sistema": 0, "sin_conteo": 0}
+    for t in filas:
+        for c in ("filas", "base", "existencia", "diferencia", "ambos", "sin_sistema", "sin_conteo"):
+            total[c] += t[c]
+    filas.append(total)
+    for t in filas:
+        for c in ("base", "existencia", "diferencia"):
+            t[c] = num_bonito(t[c])
+    return filas
+
+
+def revisar_sin_almacen(resultados, sistema, idx_codigo_serie):
+    """
+    Revisa los SIN_SISTEMA quitando el almacen de la clave: si el codigo+serie
+    si existe en el sistema (en otro almacen), se muestra con su existencia.
+    """
+    filas = []
+    for r in resultados:
+        if r["estado"] != "SIN_SISTEMA":
+            continue
+
+        candidatos = idx_codigo_serie.get(
+            "{}|{}".format(norm_texto(r["codigo"]), norm_serie(r["serie"])), [])
+        almacenes = []
+        existencia = 0.0
+        for k in candidatos:
+            reg = sistema[k]
+            almacenes.append("{} ({})".format(reg["almacen"], num_bonito(reg["existencia"])))
+            existencia += reg["existencia"]
+
+        base = r["base"] if isinstance(r["base"], (int, float)) else None
+        if candidatos:
+            existe = "Si"
+            observacion = "El sistema lo tiene en: " + ", ".join(almacenes)
+            diferencia = (base - existencia) if base is not None else None
+            delta_abs = abs(diferencia) if diferencia is not None else 0.0
+        else:
+            existe = "No"
+            observacion = "Tampoco aparece en el sistema ignorando el almacen"
+            diferencia = None
+            delta_abs = 0.0
+
+        filas.append({
+            "codigo": r["codigo"],
+            "descripcion": r["descripcion"],
+            "serie": r["serie"],
+            "almacen_conteo": r["almacen"],
+            "presentacion": r["presentacion"],
+            "conteo": r["conteo"],
+            "base": r["base"],
+            "existe": existe,
+            "almacenes_sistema": ", ".join(almacenes),
+            "existencia": num_bonito(existencia) if candidatos else "",
+            "diferencia": num_bonito(diferencia) if diferencia is not None else "",
+            "observacion": observacion,
+            "_existe": existe == "Si",
+            "_delta_abs": delta_abs,
+        })
+
+    filas.sort(key=lambda f: (not f["_existe"], -f["_delta_abs"], f["codigo"]))
+    return filas
+
+
+COLUMNAS_SIN_ALM = [
+    ("codigo", "Codigo"),
+    ("descripcion", "Descripcion"),
+    ("serie", "Serie/Lote"),
+    ("almacen_conteo", "Almacen (conteo)"),
+    ("presentacion", "Presentacion"),
+    ("conteo", "Conteo"),
+    ("base", "Conteo Base"),
+    ("existe", "Existe en sistema"),
+    ("almacenes_sistema", "Almacen(es) del sistema"),
+    ("existencia", "Existencia sistema"),
+    ("diferencia", "Diferencia"),
+    ("observacion", "Observacion"),
+]
+
+
+def escribir_bloque(hoja, fila_titulo, titulo, encabezados, filas,
+                    cabecera_fill, cabecera_font, borde, resaltar_ultima=False):
+    """Escribe un titulo + tabla de encabezados + filas y devuelve la siguiente fila."""
+    hoja.cell(row=fila_titulo, column=1, value=titulo).font = Font(
+        bold=True, size=12, color="1F4E79")
+    fila = fila_titulo + 1
+    for i, encabezado in enumerate(encabezados, start=1):
+        celda = hoja.cell(row=fila, column=i, value=encabezado)
+        celda.fill = cabecera_fill
+        celda.font = cabecera_font
+        celda.alignment = Alignment(horizontal="center", vertical="center")
+        celda.border = borde
+    fila += 1
+    ultima = fila + len(filas) - 1
+    for registro in filas:
+        for i, valor in enumerate(registro, start=1):
+            celda = hoja.cell(row=fila, column=i, value=valor)
+            celda.border = borde
+            if resaltar_ultima and fila == ultima:
+                celda.font = Font(bold=True)
+                celda.fill = PatternFill("solid", fgColor="DDEBF7")
+        fila += 1
+    return fila + 1
+
+
+def escribir_excel(resultados, tabla, ruta, meta, totales_almacen, totales_serie,
+                   sin_sistema_sin_alm):
     wb = Workbook()
     delgado = Side(style="thin", color="BFBFBF")
     borde = Border(left=delgado, right=delgado, top=delgado, bottom=delgado)
@@ -665,6 +823,30 @@ def escribir_excel(resultados, tabla, ruta, meta):
     ws.column_dimensions["A"].width = 34
     ws.column_dimensions["B"].width = 46
     ws.column_dimensions["C"].width = 18
+
+    # ---- Hoja TOTALES ----
+    ws = wb.create_sheet("TOTALES")
+    ws["A1"] = "TOTALES POR ALMACEN Y POR SERIE / LOTE"
+    ws["A1"].font = Font(size=14, bold=True, color="1F4E79")
+    ws["A2"] = ("'Conteo Base' suma solo lo capturado; 'Existencia' solo lo que cruzo con el "
+                "sistema; 'Diferencia' solo las filas que tienen los dos numeros "
+                "('Filas con ambos' indica sobre cuantas filas se calculo).")
+    ws["A2"].font = Font(italic=True, color="595959")
+
+    encabezados_tot = [e for _, e in COLUMNAS_TOTALES]
+    fila = escribir_bloque(
+        ws, 4, "POR ALMACEN", encabezados_tot,
+        [[t[c] for c, _ in COLUMNAS_TOTALES] for t in totales_almacen],
+        cabecera_fill, cabecera_font, borde, resaltar_ultima=True)
+    escribir_bloque(
+        ws, fila, "POR SERIE / LOTE", encabezados_tot,
+        [[t[c] for c, _ in COLUMNAS_TOTALES] for t in totales_serie],
+        cabecera_fill, cabecera_font, borde, resaltar_ultima=True)
+
+    anchos_tot = {"Grupo": 36, "Filas": 8, "Conteo Base": 14, "Existencia": 14,
+                  "Diferencia": 14, "Filas con ambos": 17, "Sin sistema": 12, "Sin conteo": 12}
+    for i, encabezado in enumerate(encabezados_tot, start=1):
+        ws.column_dimensions[get_column_letter(i)].width = anchos_tot.get(encabezado, 14)
 
     # ---- Hojas de detalle ----
     hojas = [
@@ -718,6 +900,40 @@ def escribir_excel(resultados, tabla, ruta, meta):
         if hoja.max_row > 1:
             hoja.auto_filter.ref = "A1:{}{}".format(get_column_letter(len(CAMPOS)), hoja.max_row)
 
+    # ---- Hoja SIN_SISTEMA_SIN_ALMACEN ----
+    hoja = wb.create_sheet("SIN_SISTEMA_SIN_ALMACEN")
+    hoja["A1"] = "CONTADO PERO NO ESTA EN EL SISTEMA (cruzado sin considerar el almacen)"
+    hoja["A1"].font = Font(size=13, bold=True, color="1F4E79")
+    encabezados_sin_alm = [e for _, e in COLUMNAS_SIN_ALM]
+    escribir_bloque(
+        hoja, 3, "Se busca por Codigo + Serie/Lote en cualquier almacen",
+        encabezados_sin_alm,
+        [[r[c] for c, _ in COLUMNAS_SIN_ALM] for r in sin_sistema_sin_alm],
+        cabecera_fill, cabecera_font, borde)
+
+    col_existe = encabezados_sin_alm.index("Existe en sistema") + 1
+    for fila_idx in range(5, hoja.max_row + 1):
+        celda = hoja.cell(row=fila_idx, column=col_existe)
+        if celda.value == "Si":
+            celda.fill = PatternFill("solid", fgColor="C6EFCE")
+            celda.font = Font(color="006100", bold=True)
+        elif celda.value == "No":
+            celda.fill = PatternFill("solid", fgColor="FFEB9C")
+            celda.font = Font(color="9C6500", bold=True)
+
+    anchos_sin_alm = {
+        "Codigo": 16, "Descripcion": 50, "Serie/Lote": 14, "Almacen (conteo)": 30,
+        "Presentacion": 13, "Conteo": 10, "Conteo Base": 12, "Existe en sistema": 17,
+        "Almacen(es) del sistema": 44, "Existencia sistema": 17, "Diferencia": 12,
+        "Observacion": 56,
+    }
+    for i, encabezado in enumerate(encabezados_sin_alm, start=1):
+        hoja.column_dimensions[get_column_letter(i)].width = anchos_sin_alm.get(encabezado, 16)
+    hoja.freeze_panes = "A5"
+    if hoja.max_row > 4:
+        hoja.auto_filter.ref = "A4:{}{}".format(
+            get_column_letter(len(encabezados_sin_alm)), hoja.max_row)
+
     wb.save(ruta)
 
 
@@ -742,13 +958,306 @@ def escribir_csvs(resultados, tabla, ruta_base):
 
 
 # ---------------------------------------------------------------------------
+# Configuracion y ejecucion
+# ---------------------------------------------------------------------------
+def construir_config(args=None):
+    """Defaults <- utiles/.env <- argumentos de linea de comandos."""
+    config = dict(DEFAULTS)
+    config.update(cargar_env(os.path.join(AQUI, ".env")))
+    if args is not None:
+        if args.sp:
+            config["SQL_SP"] = args.sp
+        if args.server:
+            config["SQL_SERVER"] = args.server
+        if args.database:
+            config["SQL_DATABASE"] = args.database
+        if args.driver:
+            config["SQL_DRIVER"] = args.driver
+        if args.user and args.password:
+            config["SQL_AUTH"] = "sql"
+            config["SQL_USER"] = args.user
+            config["SQL_PASSWORD"] = args.password
+    return config
+
+
+def ejecutar(ruta_conteos, ruta_sistema=None, barrido=None, salida=None,
+             config=None, log=print):
+    """Corre todo el circuito y devuelve la ruta del reporte generado."""
+    if not ruta_conteos:
+        raise SystemExit("Falta el CSV de conteos.")
+    if not os.path.exists(ruta_conteos):
+        raise SystemExit("No existe el CSV de conteos: {}".format(ruta_conteos))
+    if ruta_sistema and not os.path.exists(ruta_sistema):
+        raise SystemExit("No existe el CSV del sistema: {}".format(ruta_sistema))
+    if config is None:
+        config = construir_config()
+
+    # 1. Sistema
+    if ruta_sistema:
+        filas_sistema = leer_sistema_csv(ruta_sistema, log=log)
+        origen = os.path.basename(ruta_sistema)
+    else:
+        if not config["SQL_SERVER"] or not config["SQL_DATABASE"]:
+            raise SystemExit(
+                "Falta la conexion a SQL Server.\n"
+                "Copia utiles/.env.example a utiles/.env y completa SQL_SERVER y SQL_DATABASE,\n"
+                "o indica un CSV del sistema con el volcado del exec."
+            )
+        filas_sistema = ejecutar_sp(config, log=log)
+        origen = "EXEC {} @ {}".format(config["SQL_SP"], config["SQL_SERVER"])
+
+    sistema, advertencias = agrupar_sistema(filas_sistema)
+    log("Claves de sistema (deduplicadas): {}".format(len(sistema)))
+    if advertencias:
+        log("Advertencias: {}".format(len(advertencias)))
+        for a in advertencias[:10]:
+            log("  - " + a)
+
+    # 2. Conteos
+    filas_conteo = leer_conteos(ruta_conteos, barrido, log=log)
+    if not filas_conteo:
+        raise SystemExit("El CSV de conteos no tiene registros.")
+    barridos = detectar_barridos(filas_conteo)
+    grupos = agrupar_conteos(filas_conteo)
+    log("Claves de conteo: {}".format(len(grupos)))
+
+    # 3. Cruce
+    idx = indice_codigo_serie(sistema)
+    resultados = cruzar(grupos, sistema, idx)
+    tabla = resumen(resultados)
+
+    log("")
+    log("=== RESUMEN ===")
+    for estado in ESTADOS:
+        c = tabla.get(estado, {"n": 0, "delta": 0.0})
+        extra = ""
+        if estado == "DIFERENCIA":
+            extra = "   (suma de diferencias: {})".format(num_bonito(c["delta"]))
+        log("  {:<20} {:>6}{}".format(estado, c["n"], extra))
+
+    # 4. Hojas nuevas
+    totales_almacen = armar_totales(resultados, "almacen")
+    totales_serie = armar_totales(resultados, "serie")
+    sin_sistema_sin_alm = revisar_sin_almacen(resultados, sistema, idx)
+
+    # 5. Salida
+    if salida:
+        ruta_salida = salida
+    else:
+        ruta_salida = os.path.join(os.path.dirname(os.path.abspath(ruta_conteos)),
+                                   "reporte_diferencias.xlsx")
+
+    meta = [
+        ("Generado", datetime.now().strftime("%Y-%m-%d %H:%M")),
+        ("CSV de conteos", os.path.basename(ruta_conteos)),
+        ("Filas de conteo", len(filas_conteo)),
+        ("Claves de conteo", len(grupos)),
+        ("Origen del sistema", origen),
+        ("Claves de sistema", len(sistema)),
+        ("Barridos presentes", ", ".join(barridos) if barridos else "-"),
+    ]
+
+    if Workbook is not None:
+        escribir_excel(resultados, tabla, ruta_salida, meta,
+                       totales_almacen, totales_serie, sin_sistema_sin_alm)
+        log("")
+        log("Reporte generado: {}".format(ruta_salida))
+    else:
+        base = os.path.splitext(ruta_salida)[0]
+        rutas = escribir_csvs(resultados, tabla, base)
+        log("")
+        log("openpyxl no esta instalado; se generaron CSV en vez de Excel.")
+        log("  pip install openpyxl   -> para obtener el reporte en Excel")
+        for r in rutas:
+            log("  " + r)
+        ruta_salida = rutas[0] if rutas else ruta_salida
+
+    return ruta_salida
+
+
+# ---------------------------------------------------------------------------
+# Ventana grafica
+# ---------------------------------------------------------------------------
+def modo_gui():
+    """Interfaz grafica: elegir los archivos, generar el reporte y ver el log."""
+    import queue
+    import threading
+    try:
+        import tkinter as tk
+        from tkinter import filedialog, messagebox, ttk
+    except ImportError:
+        sys.exit(
+            "tkinter no esta disponible en esta instalacion de Python.\n"
+            "Usa la linea de comandos:\n"
+            "  python utiles/diferencias.py conteos.csv"
+        )
+
+    config = construir_config()
+    cola = queue.Queue()
+    ultima = {"ruta": None}
+
+    raiz = tk.Tk()
+    raiz.title("Diferencias: conteos vs sistema de almacen")
+    raiz.geometry("840x620")
+
+    marco = ttk.Frame(raiz, padding=12)
+    marco.pack(fill="both", expand=True)
+    marco.columnconfigure(1, weight=1)
+    marco.rowconfigure(7, weight=1)
+
+    def explorar(var, guardar=False, titulo="Seleccionar archivo"):
+        if guardar:
+            ruta = filedialog.asksaveasfilename(
+                title=titulo, defaultextension=".xlsx",
+                filetypes=[("Excel", "*.xlsx"), ("Todos", "*.*")])
+        else:
+            ruta = filedialog.askopenfilename(
+                title=titulo, filetypes=[("CSV", "*.csv"), ("Todos", "*.*")])
+        if ruta:
+            var.set(ruta)
+
+    var_conteos = tk.StringVar()
+    var_sistema = tk.StringVar()
+    var_barrido = tk.StringVar()
+    var_salida = tk.StringVar()
+    var_estado = tk.StringVar(value="Listo")
+
+    ttk.Label(marco, text="CSV de conteos (app):").grid(row=0, column=0, sticky="w", pady=4)
+    ttk.Entry(marco, textvariable=var_conteos).grid(
+        row=0, column=1, sticky="ew", pady=4, padx=(6, 6))
+    ttk.Button(marco, text="...", width=4,
+               command=lambda: explorar(var_conteos)).grid(row=0, column=2)
+
+    ttk.Label(marco, text="CSV del sistema:").grid(row=1, column=0, sticky="w", pady=4)
+    ttk.Entry(marco, textvariable=var_sistema).grid(
+        row=1, column=1, sticky="ew", pady=4, padx=(6, 6))
+    ttk.Button(marco, text="...", width=4,
+               command=lambda: explorar(var_sistema)).grid(row=1, column=2)
+    ttk.Label(marco, text="vacio = consultar SQL Server (.env)",
+              foreground="#666666").grid(row=1, column=3, sticky="w", padx=(4, 0))
+
+    ttk.Label(marco, text="Barrido (opcional):").grid(row=2, column=0, sticky="w", pady=4)
+    ttk.Entry(marco, textvariable=var_barrido).grid(
+        row=2, column=1, sticky="ew", pady=4, padx=(6, 6))
+    ttk.Label(marco, text="vacio = todos los del CSV",
+              foreground="#666666").grid(row=2, column=3, sticky="w", padx=(4, 0))
+
+    ttk.Label(marco, text="Reporte de salida:").grid(row=3, column=0, sticky="w", pady=4)
+    ttk.Entry(marco, textvariable=var_salida).grid(
+        row=3, column=1, sticky="ew", pady=4, padx=(6, 6))
+    ttk.Button(marco, text="...", width=4,
+               command=lambda: explorar(var_salida, guardar=True,
+                                        titulo="Guardar reporte como")
+               ).grid(row=3, column=2)
+    ttk.Label(marco, text="vacio = junto al CSV de conteos",
+              foreground="#666666").grid(row=3, column=3, sticky="w", padx=(4, 0))
+
+    botones = ttk.Frame(marco)
+    botones.grid(row=4, column=0, columnspan=4, sticky="w", pady=(12, 4))
+    btn_generar = ttk.Button(botones, text="Generar reporte")
+    btn_generar.pack(side="left")
+    btn_abrir = ttk.Button(botones, text="Abrir reporte", state="disabled")
+    btn_abrir.pack(side="left", padx=(8, 0))
+
+    ttk.Label(marco, textvariable=var_estado).grid(
+        row=5, column=0, columnspan=4, sticky="w", pady=(4, 0))
+
+    if config["SQL_SERVER"]:
+        estado_sql = "SQL Server: {} / {}  (utiles/.env)".format(
+            config["SQL_SERVER"], config["SQL_DATABASE"])
+    else:
+        estado_sql = "SQL Server sin configurar: completa utiles/.env o usa un CSV del sistema"
+    ttk.Label(marco, text=estado_sql, foreground="#666666").grid(
+        row=6, column=0, columnspan=4, sticky="w", pady=(2, 6))
+
+    caja = ttk.Frame(marco)
+    caja.grid(row=7, column=0, columnspan=4, sticky="nsew")
+    caja.rowconfigure(0, weight=1)
+    caja.columnconfigure(0, weight=1)
+    texto = tk.Text(caja, height=14, wrap="word")
+    texto.grid(row=0, column=0, sticky="nsew")
+    scroll = ttk.Scrollbar(caja, command=texto.yview)
+    scroll.grid(row=0, column=1, sticky="ns")
+    texto.configure(yscrollcommand=scroll.set)
+
+    def log(mensaje):
+        cola.put(str(mensaje))
+
+    def trabajo(valores):
+        try:
+            ruta = ejecutar(config=config, log=log, **valores)
+            cola.put("LISTO|" + ruta)
+        except SystemExit as e:
+            cola.put("ERROR|" + (str(e) or "Operacion cancelada."))
+        except Exception as e:      # noqa: BLE001 - se muestra en la ventana
+            cola.put("ERROR|" + "{}: {}".format(type(e).__name__, e))
+
+    def generar():
+        if not var_conteos.get().strip():
+            messagebox.showwarning("Falta el CSV",
+                                   "Selecciona el CSV de conteos descargado de la app.")
+            return
+        valores = {
+            "ruta_conteos": var_conteos.get().strip(),
+            "ruta_sistema": var_sistema.get().strip() or None,
+            "barrido": var_barrido.get().strip() or None,
+            "salida": var_salida.get().strip() or None,
+        }
+        texto.delete("1.0", "end")
+        btn_abrir.config(state="disabled")
+        btn_generar.config(state="disabled")
+        var_estado.set("Generando el reporte...")
+        threading.Thread(target=trabajo, args=(valores,), daemon=True).start()
+
+    def abrir():
+        if not ultima["ruta"]:
+            return
+        try:
+            os.startfile(ultima["ruta"])
+        except AttributeError:
+            messagebox.showinfo("Reporte generado", ultima["ruta"])
+
+    def vaciar():
+        while True:
+            try:
+                mensaje = cola.get_nowait()
+            except queue.Empty:
+                break
+            if mensaje.startswith("LISTO|"):
+                ruta = mensaje.split("|", 1)[1]
+                ultima["ruta"] = ruta
+                var_estado.set("Reporte generado: " + os.path.basename(ruta))
+                btn_generar.config(state="normal")
+                btn_abrir.config(state="normal")
+                continue
+            if mensaje.startswith("ERROR|"):
+                error = mensaje.split("|", 1)[1]
+                var_estado.set("No se pudo generar el reporte")
+                btn_generar.config(state="normal")
+                texto.insert("end", "ERROR: " + error + "\n")
+                texto.see("end")
+                messagebox.showerror("No se pudo generar", error)
+                continue
+            texto.insert("end", mensaje + "\n")
+            texto.see("end")
+        raiz.after(100, vaciar)
+
+    btn_generar.config(command=generar)
+    btn_abrir.config(command=abrir)
+    raiz.after(100, vaciar)
+    raiz.mainloop()
+
+
+# ---------------------------------------------------------------------------
 # Main
 # ---------------------------------------------------------------------------
 def main():
     parser = argparse.ArgumentParser(
-        description="Cruza los conteos capturados contra las existencias del sistema"
+        description="Cruza los conteos capturados contra las existencias del sistema "
+                    "(sin argumentos abre la ventana grafica)"
     )
-    parser.add_argument("conteos", help="CSV exportado desde la app (Descargar capturas)")
+    parser.add_argument("conteos", nargs="?",
+                        help="CSV exportado desde la app (Descargar capturas)")
     parser.add_argument("--sistema", default=None,
                         help="CSV del exec (CODIGO,SERIE_LOTE,ALMACEN,EXISTENCIA) en vez de consultar SQL Server")
     parser.add_argument("--salida", "-o", default=None,
@@ -763,95 +1272,18 @@ def main():
     parser.add_argument("--password", default=None, help="Password SQL")
     args = parser.parse_args()
 
-    if not os.path.exists(args.conteos):
-        sys.exit("No existe el CSV de conteos: {}".format(args.conteos))
-    if args.sistema and not os.path.exists(args.sistema):
-        sys.exit("No existe el CSV del sistema: {}".format(args.sistema))
+    if not args.conteos:
+        modo_gui()
+        return
 
-    # 1. Configuracion: .env <- argumentos
-    config = dict(DEFAULTS)
-    config.update(cargar_env(os.path.join(AQUI, ".env")))
-    if args.sp:
-        config["SQL_SP"] = args.sp
-    if args.server:
-        config["SQL_SERVER"] = args.server
-    if args.database:
-        config["SQL_DATABASE"] = args.database
-    if args.driver:
-        config["SQL_DRIVER"] = args.driver
-    if args.user and args.password:
-        config["SQL_AUTH"] = "sql"
-        config["SQL_USER"] = args.user
-        config["SQL_PASSWORD"] = args.password
-
-    # 2. Sistema
-    if args.sistema:
-        filas_sistema = leer_sistema_csv(args.sistema)
-        origen = os.path.basename(args.sistema)
-    else:
-        if not config["SQL_SERVER"] or not config["SQL_DATABASE"]:
-            sys.exit(
-                "Falta la conexion a SQL Server.\n"
-                "Copia utiles/.env.example a utiles/.env y completa SQL_SERVER y SQL_DATABASE,\n"
-                "o pasa --sistema archivo.csv con el volcado del exec."
-            )
-        filas_sistema = ejecutar_sp(config)
-        origen = "EXEC {} @ {}".format(config["SQL_SP"], config["SQL_SERVER"])
-
-    sistema, advertencias = agrupar_sistema(filas_sistema)
-    print("Claves de sistema (deduplicadas): {}".format(len(sistema)))
-    if advertencias:
-        print("Advertencias: {}".format(len(advertencias)))
-        for a in advertencias[:10]:
-            print("  - " + a)
-
-    # 3. Conteos
-    filas_conteo = leer_conteos(args.conteos, args.barrido)
-    if not filas_conteo:
-        sys.exit("El CSV de conteos no tiene registros.")
-    barridos = detectar_barridos(filas_conteo)
-    grupos = agrupar_conteos(filas_conteo)
-    print("Claves de conteo: {}".format(len(grupos)))
-
-    # 4. Cruce
-    resultados = cruzar(grupos, sistema)
-    tabla = resumen(resultados)
-
-    print("\n=== RESUMEN ===")
-    for estado in ESTADOS:
-        c = tabla.get(estado, {"n": 0, "delta": 0.0})
-        extra = ""
-        if estado == "DIFERENCIA":
-            extra = "   (suma de diferencias: {})".format(num_bonito(c["delta"]))
-        print("  {:<20} {:>6}{}".format(estado, c["n"], extra))
-
-    # 5. Salida
-    if args.salida:
-        salida = args.salida
-    else:
-        salida = os.path.join(os.path.dirname(os.path.abspath(args.conteos)),
-                              "reporte_diferencias.xlsx")
-
-    meta = [
-        ("Generado", datetime.now().strftime("%Y-%m-%d %H:%M")),
-        ("CSV de conteos", os.path.basename(args.conteos)),
-        ("Filas de conteo", len(filas_conteo)),
-        ("Claves de conteo", len(grupos)),
-        ("Origen del sistema", origen),
-        ("Claves de sistema", len(sistema)),
-        ("Barridos presentes", ", ".join(barridos) if barridos else "-"),
-    ]
-
-    if Workbook is not None:
-        escribir_excel(resultados, tabla, salida, meta)
-        print("\nReporte generado: {}".format(salida))
-    else:
-        base = os.path.splitext(salida)[0]
-        rutas = escribir_csvs(resultados, tabla, base)
-        print("\nopenpyxl no esta instalado; se generaron CSV en vez de Excel.")
-        print("  pip install openpyxl   -> para obtener el reporte en Excel")
-        for r in rutas:
-            print("  " + r)
+    ejecutar(
+        ruta_conteos=args.conteos,
+        ruta_sistema=args.sistema,
+        barrido=args.barrido,
+        salida=args.salida,
+        config=construir_config(args),
+        log=print,
+    )
 
 
 if __name__ == "__main__":
