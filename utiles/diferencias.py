@@ -506,11 +506,13 @@ def cruzar(grupos_conteo, sistema, idx_codigo_serie=None):
     for k, grupo in grupos_conteo.items():
         obs = []
         reg = sistema.get(k)
+        sistema_clave = k if reg is not None else None
 
         if reg is None and grupo["almacen_vacio"]:
             candidatos = idx_codigo_serie.get("{}|{}".format(grupo["codigo"], grupo["serie_norm"]), [])
             if len(candidatos) == 1:
                 reg = sistema[candidatos[0]]
+                sistema_clave = candidatos[0]
                 usadas.add(candidatos[0])
                 grupo["almacen"] = reg["almacen"]
                 obs.append("Almacen vacio en el conteo; cruzado por Codigo + Serie")
@@ -576,7 +578,7 @@ def cruzar(grupos_conteo, sistema, idx_codigo_serie=None):
                 " (+{})".format(len(grupo["inventariadores"]) - 2)
                 if len(grupo["inventariadores"]) > 2 else ""),
             "filas": grupo["filas"],
-            "_sistema_clave": k if reg is not None else None,
+            "_sistema_clave": sistema_clave,
             "_delta_abs": abs(diferencia) if diferencia is not None else 0.0,
         })
 
@@ -602,6 +604,7 @@ def cruzar(grupos_conteo, sistema, idx_codigo_serie=None):
             "ubicaciones": "",
             "inventariadores": "",
             "filas": 0,
+            "_sistema_clave": k,
             "_delta_abs": 0.0,
         })
 
@@ -654,8 +657,13 @@ def armar_totales(resultados, campo):
     sistema y 'Diferencia' solo las filas que tienen los dos numeros, por eso
     tambien se devuelve 'Filas con ambos' para saber sobre cuantas filas se
     calculo la diferencia.
+
+    Si dos conteos cruzaron la misma clave del sistema (p. ej. un conteo con
+    almacen vacio cruzado por Codigo + Serie), su existencia se cuenta una
+    sola vez: es el mismo stock fisico, no dos.
     """
     grupos = {}
+    claves_vistas = set()
     for r in resultados:
         g = r.get(campo) or "(vacio)"
         t = grupos.get(g)
@@ -667,7 +675,11 @@ def armar_totales(resultados, campo):
         if isinstance(r.get("base"), (int, float)):
             t["base"] += r["base"]
         if isinstance(r.get("existencia"), (int, float)):
-            t["existencia"] += r["existencia"]
+            sk = r.get("_sistema_clave")
+            if sk is None or sk not in claves_vistas:
+                t["existencia"] += r["existencia"]
+            if sk:
+                claves_vistas.add(sk)
         if isinstance(r.get("diferencia"), (int, float)):
             t["diferencia"] += r["diferencia"]
             t["ambos"] += 1
@@ -682,6 +694,77 @@ def armar_totales(resultados, campo):
              "diferencia": 0.0, "ambos": 0, "sin_sistema": 0, "sin_conteo": 0}
     for t in filas:
         for c in ("filas", "base", "existencia", "diferencia", "ambos", "sin_sistema", "sin_conteo"):
+            total[c] += t[c]
+    filas.append(total)
+    for t in filas:
+        for c in ("base", "existencia", "diferencia"):
+            t[c] = num_bonito(t[c])
+    return filas
+
+
+COLUMNAS_CODIGO = [
+    ("grupo", "Codigo"),
+    ("descripcion", "Descripcion"),
+    ("filas", "Filas"),
+    ("base", "Conteo Base"),
+    ("existencia", "Existencia"),
+    ("diferencia", "Diferencia"),
+    ("ambos", "Filas con ambos"),
+    ("sin_sistema", "Sin sistema"),
+    ("sin_conteo", "Sin conteo"),
+]
+
+
+def armar_totales_codigo(resultados):
+    """
+    Gran total por codigo de producto (todos los almacenes y series).
+
+    'Conteo Base' suma todo lo capturado para el codigo; 'Existencia' suma lo
+    que tiene el sistema (QINVENTARIO_MINIMO) para ese mismo codigo, contando
+    cada clave del sistema una sola vez aunque dos conteos la hayan cruzado;
+    'Diferencia' es Conteo Base - Existencia e incluye lo que solo existe de
+    un lado (sin sistema / sin conteo), por eso sirve para contrastar el total
+    capturado contra el total del sistema.
+    """
+    grupos = {}
+    claves_vistas = set()
+    for r in resultados:
+        cod = r.get("codigo") or "(vacio)"
+        g = grupos.get(cod)
+        if g is None:
+            g = {"grupo": cod, "descripcion": "", "filas": 0, "base": 0.0,
+                 "existencia": 0.0, "ambos": 0, "sin_sistema": 0, "sin_conteo": 0}
+            grupos[cod] = g
+        g["filas"] += 1
+        if not g["descripcion"] and r.get("descripcion"):
+            g["descripcion"] = r["descripcion"]
+        if isinstance(r.get("base"), (int, float)):
+            g["base"] += r["base"]
+        if isinstance(r.get("existencia"), (int, float)):
+            sk = r.get("_sistema_clave")
+            if sk is None or sk not in claves_vistas:
+                g["existencia"] += r["existencia"]
+            if sk:
+                claves_vistas.add(sk)
+        if (isinstance(r.get("base"), (int, float))
+                and isinstance(r.get("existencia"), (int, float))):
+            g["ambos"] += 1
+        if r["estado"] == "SIN_SISTEMA":
+            g["sin_sistema"] += 1
+        elif r["estado"] == "SIN_CONTEO":
+            g["sin_conteo"] += 1
+
+    filas = list(grupos.values())
+    for t in filas:
+        t["diferencia"] = t["base"] - t["existencia"]
+    filas.sort(key=lambda t: (-abs(t["diferencia"]), t["grupo"]))
+
+    total = {"grupo": "TOTAL", "descripcion": "", "filas": 0, "base": 0.0,
+             "existencia": 0.0, "diferencia": 0.0, "ambos": 0,
+             "sin_sistema": 0, "sin_conteo": 0}
+    for t in filas:
+        for c in ("filas", "base", "existencia", "diferencia", "ambos",
+                  "sin_sistema", "sin_conteo"):
             total[c] += t[c]
     filas.append(total)
     for t in filas:
@@ -784,7 +867,7 @@ def escribir_bloque(hoja, fila_titulo, titulo, encabezados, filas,
 
 
 def escribir_excel(resultados, tabla, ruta, meta, totales_almacen, totales_serie,
-                   sin_sistema_sin_alm):
+                   sin_sistema_sin_alm, totales_codigo):
     wb = Workbook()
     delgado = Side(style="thin", color="BFBFBF")
     borde = Border(left=delgado, right=delgado, top=delgado, bottom=delgado)
@@ -830,7 +913,9 @@ def escribir_excel(resultados, tabla, ruta, meta, totales_almacen, totales_serie
     ws["A1"].font = Font(size=14, bold=True, color="1F4E79")
     ws["A2"] = ("'Conteo Base' suma solo lo capturado; 'Existencia' solo lo que cruzo con el "
                 "sistema; 'Diferencia' solo las filas que tienen los dos numeros "
-                "('Filas con ambos' indica sobre cuantas filas se calculo).")
+                "('Filas con ambos' indica sobre cuantas filas se calculo). Si dos conteos "
+                "cruzaron la misma clave del sistema, su existencia se cuenta una sola vez "
+                "(filas marcadas 'Existencia compartida' en el detalle).")
     ws["A2"].font = Font(italic=True, color="595959")
 
     encabezados_tot = [e for _, e in COLUMNAS_TOTALES]
@@ -847,6 +932,46 @@ def escribir_excel(resultados, tabla, ruta, meta, totales_almacen, totales_serie
                   "Diferencia": 14, "Filas con ambos": 17, "Sin sistema": 12, "Sin conteo": 12}
     for i, encabezado in enumerate(encabezados_tot, start=1):
         ws.column_dimensions[get_column_letter(i)].width = anchos_tot.get(encabezado, 14)
+
+    # ---- Hoja POR_CODIGO (gran total por producto) ----
+    ws = wb.create_sheet("POR_CODIGO")
+    ws["A1"] = "GRAN TOTAL POR CODIGO DE PRODUCTO"
+    ws["A1"].font = Font(size=14, bold=True, color="1F4E79")
+    ws["A2"] = ("Agrupa todas las claves (almacenes y series) de cada codigo: 'Conteo Base' es "
+                "todo lo capturado, 'Existencia' es todo lo que tiene QINVENTARIO_MINIMO para "
+                "ese codigo (cada clave del sistema se cuenta una sola vez) y 'Diferencia' = "
+                "Conteo Base - Existencia del producto. Incluye lo que solo existe de un lado "
+                "('Sin sistema' / 'Sin conteo'), por eso sirve de gran total para contrastar "
+                "el conteo capturado contra el total del sistema.")
+    ws["A2"].font = Font(italic=True, color="595959")
+
+    encabezados_cod = [e for _, e in COLUMNAS_CODIGO]
+    escribir_bloque(
+        ws, 4, "POR CODIGO DE PRODUCTO", encabezados_cod,
+        [[t[c] for c, _ in COLUMNAS_CODIGO] for t in totales_codigo],
+        cabecera_fill, cabecera_font, borde, resaltar_ultima=True)
+
+    # Diferencia en verde (0) / rojo (!= 0); se salta el TOTAL (ultima fila)
+    col_dif = encabezados_cod.index("Diferencia") + 1
+    for fila_idx in range(6, ws.max_row):
+        celda = ws.cell(row=fila_idx, column=col_dif)
+        if isinstance(celda.value, (int, float)):
+            if abs(celda.value) < 1e-9:
+                celda.fill = PatternFill("solid", fgColor="C6EFCE")
+                celda.font = Font(color="006100", bold=True)
+            else:
+                celda.fill = PatternFill("solid", fgColor="FFC7CE")
+                celda.font = Font(color="9C0006", bold=True)
+
+    anchos_cod = {"Codigo": 22, "Descripcion": 52, "Filas": 8, "Conteo Base": 14,
+                  "Existencia": 14, "Diferencia": 14, "Filas con ambos": 17,
+                  "Sin sistema": 12, "Sin conteo": 12}
+    for i, encabezado in enumerate(encabezados_cod, start=1):
+        ws.column_dimensions[get_column_letter(i)].width = anchos_cod.get(encabezado, 14)
+    ws.freeze_panes = "A6"
+    if ws.max_row > 6:
+        ws.auto_filter.ref = "A5:{}{}".format(
+            get_column_letter(len(encabezados_cod)), ws.max_row - 1)
 
     # ---- Hojas de detalle ----
     hojas = [
@@ -1039,6 +1164,7 @@ def ejecutar(ruta_conteos, ruta_sistema=None, barrido=None, salida=None,
     totales_almacen = armar_totales(resultados, "almacen")
     totales_serie = armar_totales(resultados, "serie")
     sin_sistema_sin_alm = revisar_sin_almacen(resultados, sistema, idx)
+    totales_codigo = armar_totales_codigo(resultados)
 
     # 5. Salida
     if salida:
@@ -1059,7 +1185,8 @@ def ejecutar(ruta_conteos, ruta_sistema=None, barrido=None, salida=None,
 
     if Workbook is not None:
         escribir_excel(resultados, tabla, ruta_salida, meta,
-                       totales_almacen, totales_serie, sin_sistema_sin_alm)
+                       totales_almacen, totales_serie, sin_sistema_sin_alm,
+                       totales_codigo)
         log("")
         log("Reporte generado: {}".format(ruta_salida))
     else:

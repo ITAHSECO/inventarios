@@ -113,6 +113,14 @@ python utiles\diferencias.py conteos.csv -o C:\reportes\diferencias.xlsx
   diferencia). `Conteo Base` incluye lo capturado aunque no esté en el sistema;
   `Existencia` solo lo que cruzó; `Diferencia` solo se calcula sobre las filas
   que tienen los dos números (`Filas con ambos` lo indica).
+* `POR_CODIGO` — **gran total por código de producto** (todos los almacenes y
+  series de cada código): `Conteo Base` = todo lo capturado del producto,
+  `Existencia` = todo lo que `QINVENTARIO_MINIMO` tiene para ese código y
+  `Diferencia` = Conteo Base − Existencia, **incluyendo lo que solo existe de
+  un lado** (`Sin sistema` / `Sin conteo`). Por eso la fila `TOTAL` sirve para
+  contrastar el total capturado contra el total del sistema en una sola línea.
+  Ordenada por magnitud de la diferencia; `Diferencia` en verde cuando es 0 y
+  roja cuando no.
 * `DIFERENCIAS` — `DIFERENCIA` + `REVISAR_DUPLICADO` + `SIN_ALMACEN`, de mayor a menor diferencia.
 * `SIN_SISTEMA` — contado, no está en el sistema.
 * `SIN_CONTEO` — en el sistema, sin conteo aún.
@@ -129,6 +137,11 @@ python utiles\diferencias.py conteos.csv -o C:\reportes\diferencias.xlsx
   apunta a un solo almacén; si no, queda en `SIN_ALMACEN`.
 * **Varias ubicaciones para la misma clave:** se suman los conteos y se anota en
   `Observacion` (no es un error).
+* **Una clave del sistema cruzada por dos conteos** (p. ej. un conteo con
+  almacén vacío cruzado por `Codigo + Serie` + el conteo con el almacén real):
+  las dos filas se marcan `Existencia compartida con otro conteo`, pero en los
+  totales (`TOTALES` y `POR_CODIGO`) esa existencia se cuenta **una sola vez**,
+  porque es el mismo stock físico.
 * **Fila duplicada idéntica** (misma ubicación, mismo conteo): va a
   `REVISAR_DUPLICADO` en vez de sumarse en silencio.
 * **`EXISTENCIA` con punto:** el sistema la trae como `DECIMAL(18,3)`, así que
