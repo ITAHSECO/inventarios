@@ -146,3 +146,7 @@ vite.config.ts.timestamp-*
 __pycache__/
 *.pyc
 utiles/~$*
+utiles/build/
+utiles/dist/
+utiles/*.spec
+selftest_inventario.txt

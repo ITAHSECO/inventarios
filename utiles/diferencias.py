@@ -40,7 +40,12 @@ try:
 except ImportError:
     Workbook = None
 
-AQUI = os.path.dirname(os.path.abspath(__file__))
+# En el .exe empaquetado (PyInstaller) los archivos se extraen a una carpeta
+# temporal; la busqueda de .env se hace junto al ejecutable.
+if getattr(sys, "frozen", False):
+    AQUI = os.path.dirname(sys.executable)
+else:
+    AQUI = os.path.dirname(os.path.abspath(__file__))
 
 # ---------------------------------------------------------------------------
 # Configuracion por defecto (se sobrescribe con .env y con la linea de comandos)
@@ -1085,10 +1090,25 @@ def escribir_csvs(resultados, tabla, ruta_base):
 # ---------------------------------------------------------------------------
 # Configuracion y ejecucion
 # ---------------------------------------------------------------------------
+def ruta_env():
+    """Primera ruta de .env que exista: junto al script/.exe, su carpeta padre,
+    o el directorio de trabajo. Asi el .exe empaquetado (utiles/dist/) tambien
+    encuentra utiles/.env, y al distribuirlo basta poner .env junto al .exe."""
+    candidatos = [
+        os.path.join(AQUI, ".env"),
+        os.path.join(os.path.dirname(AQUI), ".env"),
+        os.path.join(os.getcwd(), ".env"),
+    ]
+    for ruta in candidatos:
+        if os.path.exists(ruta):
+            return ruta
+    return candidatos[0]
+
+
 def construir_config(args=None):
     """Defaults <- utiles/.env <- argumentos de linea de comandos."""
     config = dict(DEFAULTS)
-    config.update(cargar_env(os.path.join(AQUI, ".env")))
+    config.update(cargar_env(ruta_env()))
     if args is not None:
         if args.sp:
             config["SQL_SP"] = args.sp
@@ -1205,8 +1225,12 @@ def ejecutar(ruta_conteos, ruta_sistema=None, barrido=None, salida=None,
 # ---------------------------------------------------------------------------
 # Ventana grafica
 # ---------------------------------------------------------------------------
-def modo_gui():
-    """Interfaz grafica: elegir los archivos, generar el reporte y ver el log."""
+def modo_gui(contenedor=None):
+    """Interfaz grafica: elegir los archivos, generar el reporte y ver el log.
+
+    Si se pasa `contenedor` (p. ej. una pestaña de app_inventario.py) se monta
+    ahi y NO entra a mainloop; sin contenedor crea su propia ventana.
+    """
     import queue
     import threading
     try:
@@ -1219,15 +1243,18 @@ def modo_gui():
             "  python utiles/diferencias.py conteos.csv"
         )
 
+    propio = contenedor is None
+    if propio:
+        contenedor = tk.Tk()
+        contenedor.title("Diferencias: conteos vs sistema de almacen")
+        contenedor.geometry("840x620")
+    raiz = contenedor.winfo_toplevel()
+
     config = construir_config()
     cola = queue.Queue()
     ultima = {"ruta": None}
 
-    raiz = tk.Tk()
-    raiz.title("Diferencias: conteos vs sistema de almacen")
-    raiz.geometry("840x620")
-
-    marco = ttk.Frame(raiz, padding=12)
+    marco = ttk.Frame(contenedor, padding=12)
     marco.pack(fill="both", expand=True)
     marco.columnconfigure(1, weight=1)
     marco.rowconfigure(7, weight=1)
@@ -1372,7 +1399,8 @@ def modo_gui():
     btn_generar.config(command=generar)
     btn_abrir.config(command=abrir)
     raiz.after(100, vaciar)
-    raiz.mainloop()
+    if propio:
+        raiz.mainloop()
 
 
 # ---------------------------------------------------------------------------

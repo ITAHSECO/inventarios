@@ -2,6 +2,9 @@
 Exporta inventario desde SQL Server 2014 a CSV para carga masiva en planillas.
 Solo funciona en red local.
 
+La conexion se lee de utiles/.env (mismo archivo que usa diferencias.py):
+  SQL_SERVER, SQL_DATABASE, SQL_AUTH (windows|sql), SQL_USER, SQL_PASSWORD, SQL_DRIVER
+
 Uso:
   python utiles/exportar_planilla.py --barrido "BARRIDO-001" --output planilla.csv
 
@@ -12,6 +15,7 @@ Requisitos:
 
 import argparse
 import csv
+import os
 import sys
 from datetime import datetime
 
@@ -23,17 +27,9 @@ except ImportError:
     print("Tambien necesitas ODBC Driver 17 for SQL Server")
     sys.exit(1)
 
-# Configuracion de conexion - EDITAR SEGUN TU ENTORNO
-SQL_SERVER_CONFIG = {
-    "driver": "{ODBC Driver 17 for SQL Server}",
-    "server": "TU_SERVIDOR\\INSTANCIA",  # ej: MI_SERVIDOR\\SQLEXPRESS
-    "database": "TU_BASE_DE_DATOS",
-    "trusted_connection": "yes",  # Windows Authentication
-    # Si usas autenticacion SQL, comenta trusted_connection y usa:
-    # "uid": "tu_usuario",
-    # "pwd": "tu_password",
-    "timeout": 60,
-}
+# Para reutilizar cargar_env / DEFAULTS / ruta_env sin duplicar codigo
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+from diferencias import DEFAULTS, cargar_env, ruta_env  # noqa: E402
 
 # Mapeo: columnas SP → columnas CSV planilla
 COLUMN_MAP = {
@@ -51,15 +47,40 @@ COLUMN_MAP = {
 }
 
 
+def construir_config(args=None):
+    """Defaults <- utiles/.env <- argumentos de linea de comandos."""
+    config = dict(DEFAULTS)
+    config.update(cargar_env(ruta_env()))
+    if args is not None:
+        if args.server:
+            config["SQL_SERVER"] = args.server
+        if args.database:
+            config["SQL_DATABASE"] = args.database
+        if args.user and args.password:
+            config["SQL_AUTH"] = "sql"
+            config["SQL_USER"] = args.user
+            config["SQL_PASSWORD"] = args.password
+    return config
+
+
 def build_connection_string(config):
-    parts = []
-    for k, v in config.items():
-        parts.append(f"{k}={v}")
-    return ";".join(parts)
+    """Cadena de conexion ODBC a partir de la config (compatibilidad)."""
+    partes = [
+        "DRIVER={}".format(config.get("SQL_DRIVER", "{ODBC Driver 17 for SQL Server}")),
+        "SERVER={}".format(config["SQL_SERVER"]),
+        "DATABASE={}".format(config["SQL_DATABASE"]),
+        "TIMEOUT={}".format(config.get("SQL_TIMEOUT", "60")),
+    ]
+    if config.get("SQL_AUTH", "windows").lower() == "sql":
+        partes.append("UID={}".format(config.get("SQL_USER", "")))
+        partes.append("PWD={}".format(config.get("SQL_PASSWORD", "")))
+    else:
+        partes.append("Trusted_Connection=yes")
+    return ";".join(partes)
 
 
 def normalize_date(value):
-    """Convierte various formatos de fecha a YYYY-MM-DD."""
+    """Convierte varios formatos de fecha a YYYY-MM-DD."""
     if not value or str(value).strip() in ("", "0", "None"):
         return ""
     value = str(value).strip()
@@ -88,56 +109,55 @@ def normalize_string(value):
     return str(value).strip().upper()
 
 
-def export(config, barrido, output_file, sp_name="QINVENTARIO"):
+def export(config, barrido, output_file, sp_name="QINVENTARIO", log=print):
+    """Ejecuta el SP y escribe el CSV. Devuelve la ruta generada."""
+    if not config.get("SQL_SERVER") or not config.get("SQL_DATABASE"):
+        raise SystemExit(
+            "Falta la conexion a SQL Server.\n"
+            "Copia utiles/.env.example a utiles/.env y completa SQL_SERVER y SQL_DATABASE."
+        )
+
     conn_str = build_connection_string(config)
-    print(f"Conectando a {config['server']}...")
-    print(f"Base de datos: {config['database']}")
+    log("Conectando a {} / {} ...".format(config["SQL_SERVER"], config["SQL_DATABASE"]))
 
     try:
-        conn = pyodbc.connect(conn_str, **{
-            k: v for k, v in config.items()
-            if k in ("driver", "server", "database", "trusted_connection",
-                      "uid", "pwd", "timeout")
-        })
+        conn = pyodbc.connect(conn_str)
     except pyodbc.Error as e:
-        print(f"Error de conexion: {e}")
-        print("\nVerifica:")
-        print("  1. ODBC Driver 17 esta instalado")
-        print("  2. El servidor y instancia son correctos")
-        print("  3. La base de datos existe")
-        print("  4. Tienes permisos de acceso")
-        sys.exit(1)
+        raise SystemExit(
+            "Error de conexion SQL Server:\n  {}\n\n"
+            "Verifica:\n"
+            "  1. ODBC Driver 17 esta instalado\n"
+            "  2. El servidor y instancia son correctos\n"
+            "  3. Estas en la red local (LAN)\n"
+            "  4. Tienes permisos de acceso".format(e)
+        )
 
     cursor = conn.cursor()
-    print(f"Ejecutando SP: {sp_name}...")
+    log("Ejecutando SP: {} ...".format(sp_name))
 
     try:
-        cursor.execute(f"EXEC {sp_name}")
+        cursor.execute("EXEC {}".format(sp_name))
     except pyodbc.Error as e:
-        print(f"Error al ejecutar SP: {e}")
         conn.close()
-        sys.exit(1)
+        raise SystemExit("Error al ejecutar SP {}:\n  {}".format(sp_name, e))
 
     columns = [desc[0] for desc in cursor.description]
-    print(f"Columnas recibidas: {', '.join(columns)}")
+    log("Columnas recibidas: {}".format(", ".join(columns)))
 
     rows = cursor.fetchall()
-    print(f"Registros obtenidos: {len(rows)}")
+    log("Registros obtenidos: {}".format(len(rows)))
 
     if len(rows) == 0:
-        print("No se obtuvieron registros. Verifica que el SP retorna datos.")
         conn.close()
-        sys.exit(0)
+        raise SystemExit("No se obtuvieron registros. Verifica que el SP retorna datos.")
 
     # Verificar que las columnas mapeadas existen
     missing = [col for col in COLUMN_MAP.keys() if col not in columns]
     if missing:
-        print(f"\nAdvertencia: Columnas no encontradas en el resultado del SP:")
+        log("Advertencia: columnas no encontradas en el resultado del SP:")
         for m in missing:
-            print(f"  - {m}")
-        print(f"\nColumnas disponibles: {', '.join(columns)}")
-        print("\nAjusta COLUMN_MAP en el script segun las columnas reales.")
-        # Filtrar solo columnas que existen
+            log("  - {}".format(m))
+        log("Columnas disponibles: {}".format(", ".join(columns)))
         valid_map = {k: v for k, v in COLUMN_MAP.items() if k in columns}
     else:
         valid_map = COLUMN_MAP
@@ -171,16 +191,14 @@ def export(config, barrido, output_file, sp_name="QINVENTARIO"):
     conn.close()
 
     # Escribir CSV
-    print(f"\nGenerando CSV: {output_file}")
+    log("Generando CSV: {}".format(output_file))
     with open(output_file, "w", newline="", encoding="utf-8") as f:
         writer = csv.DictWriter(f, fieldnames=csv_headers)
         writer.writeheader()
         writer.writerows(mapped_rows)
 
-    print(f"Exportacion completada: {len(mapped_rows)} registros")
-    print(f"\nPara subir al sistema, usa:")
-    print(f'  Barrido: "{barrido}"')
-    print(f'  CSV: {output_file}')
+    log("Exportacion completada: {} registros".format(len(mapped_rows)))
+    return output_file
 
 
 if __name__ == "__main__":
@@ -217,16 +235,10 @@ if __name__ == "__main__":
     )
     args = parser.parse_args()
 
-    # Aplicar argumentos de linea de comandos
-    if args.server:
-        SQL_SERVER_CONFIG["server"] = args.server
-    if args.database:
-        SQL_SERVER_CONFIG["database"] = args.database
-    if args.user and args.password:
-        SQL_SERVER_CONFIG.pop("trusted_connection", None)
-        SQL_SERVER_CONFIG["uid"] = args.user
-        SQL_SERVER_CONFIG["pwd"] = args.password
+    config = construir_config(args)
+    output = args.output or "planilla_{}.csv".format(args.barrido.replace(" ", "_"))
 
-    output = args.output or f"planilla_{args.barrido.replace(' ', '_')}.csv"
-
-    export(SQL_SERVER_CONFIG, args.barrido, output, args.sp)
+    export(config, args.barrido, output, args.sp, log=print)
+    print('\nPara subir al sistema, usa:')
+    print('  Barrido: "{}"'.format(args.barrido))
+    print("  CSV: {}".format(output))

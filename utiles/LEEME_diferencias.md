@@ -34,7 +34,41 @@ Si el servidor usa autenticación de SQL Server, poner `SQL_AUTH=sql` y el usuar
 **Paso 1** — En la app, ir a *Barridos* → botón ⬇ **Descargar capturas (CSV)**.
 Guardar el archivo (ej. `conteos.csv`).
 
-**Paso 2** — Ejecutar:
+**Paso 2** — Ejecutar **una** de estas formas:
+
+### Opción A — Ejecutable (sin instalar nada)
+
+`utiles\dist\InventarioApp.exe` abre una ventana con dos pestañas:
+
+* **Diferencias** — el reporte de este documento (CSV de conteos → Excel).
+* **Exportar planilla** — ejecuta `QINVENTARIO` y genera el CSV de carga masiva.
+
+> El `.exe` no necesita Python instalado y **no abre consola**. Busca `.env`
+> junto al ejecutable, en su carpeta padre o en el directorio de trabajo.
+
+Para **regenerarlo** (tras cambiar los scripts):
+
+```powershell
+pip install pyinstaller
+python -m PyInstaller --noconfirm --onefile --windowed --name InventarioApp `
+    --distpath utiles\dist --workpath utiles\build --specpath utiles `
+    utiles\app_inventario.py
+```
+
+### Opción B — Con Python instalado
+
+```powershell
+python utiles\app_inventario.py     # ventana con las dos pestañas
+```
+
+También quedan los dos scripts por separado, con línea de comandos:
+
+```powershell
+python utiles\diferencias.py conteos.csv              # reporte de diferencias
+python utiles\exportar_planilla.py --barrido "NOMBRE" # CSV de carga masiva
+```
+
+**Pestaña Diferencias** (también disponible sola, sin pestañas):
 
 ```powershell
 python utiles\diferencias.py
