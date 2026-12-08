@@ -121,8 +121,9 @@ python utiles\diferencias.py conteos.csv -o C:\reportes\diferencias.xlsx
   ceros a la izquierda de la serie, y `0001 ↔ ALMACEN PRINCIPAL`.
 
 **Qué se compara:** `Conteo Base` (unidades) contra el **Stock a fecha** (stock del
-sistema al inicio del día de la captura). La `EXISTENCIA` actual se muestra en las
-hojas como dato, pero **no entra en ningún cálculo de diferencia**.
+sistema al inicio del día de la captura). La `EXISTENCIA` actual **ya no se muestra
+ni se usa en ningún cálculo**; la única hoja que la conserva es `SIN_CONTEO`
+(artículos con stock pendiente de regularizar).
 
 > ⚠️ **No** se compara `Conteo` contra stock ni contra `EXISTENCIA`.
 > `EXISTENCIA` está en unidades; `Conteo` está en la presentación (cajas/unidades).
@@ -141,7 +142,6 @@ ser lo que había el día del conteo. **La diferencia y el estado (`IGUAL` /
 | `Fecha conteo` | Fecha (AAAA-MM-DD) de la captura; es el corte usado |
 | `Stock a fecha` | Stock del sistema al **inicio** de ese día, fila por serie (reconstrucción hacia atrás desde el stock actual) |
 | `Diferencia` | `Conteo Base` − `Stock a fecha`: la diferencia **al momento del conteo** |
-| `Existencia` | Stock **actual** (dato informativo, no se usa para calcular) |
 | `Mov. posterior` | Unidades que el sistema movió **después** del conteo (positivo = entraron, negativo = salieron) |
 
 Se usa `dbo.fn_stock_articulo` de SQL Server (ver `utiles/fn_stock_articulo.sql`).
@@ -150,7 +150,10 @@ Se usa `dbo.fn_stock_articulo` de SQL Server (ver `utiles/fn_stock_articulo.sql`
   `Stock a fecha` es el **total del artículo en ese almacén** (se anota en
   `Observacion`). La comparación real —cuando el artículo sí está en otro
   almacén— está en la hoja `SIN_SISTEMA_SIN_ALMACEN`.
-* **`SIN_CONTEO`** y filas sin almacén: quedan con estas columnas vacías.
+* **`SIN_CONTEO`**: no tiene fecha de captura, así que `Stock a fecha` y
+  `Diferencia` quedan vacías; es la única hoja que muestra `Existencia`
+  (stock actual pendiente de regularizar).
+* Filas sin almacén: quedan con estas columnas vacías.
 
 Notas automáticas en `Observacion`:
 
@@ -180,29 +183,31 @@ Si no hay conexión a SQL Server, si la función no existe, o con
 
 * `RESUMEN` — fecha, archivos, base de la diferencia, y el conteo por categoría
   con la suma de diferencias.
-* `TOTALES` — dos tablas apiladas: **Por almacén** y **Por serie/lote**, con
-  `Filas`, `Conteo Base`, `Existencia`, `Diferencia`, `Filas con ambos`,
-  `Sin sistema`, `Sin conteo` y una fila `TOTAL` (ordenadas por magnitud de la
-  diferencia). `Diferencia` = suma de las diferencias de cada fila contra su
-  `Stock a fecha`; `Existencia` es solo el stock actual. La tabla **por
-  serie/lote** no considera las filas sin serie (`-`) y agrega `Codigo` y
-  `Descripcion` para identificar el artículo.
+* `TOTALES` — dos tablas apiladas, con `Filas`, `Conteo Base`, `Diferencia`,
+  `Filas con ambos`, `Sin sistema`, `Sin conteo` y una fila `TOTAL` (ordenadas
+  por magnitud de la diferencia). `Diferencia` = suma de las diferencias de cada
+  fila contra su `Stock a fecha`; no hay columna de existencia. La tabla **por
+  serie/lote** va primero: empieza con `Codigo` y `Descripcion` (columnas A y B)
+  y no considera las filas sin serie (`-`); la tabla **por almacén** se escribe
+  a partir de la columna C para quedar alineada.
 * `POR_CODIGO` — **gran total por código de producto**, **solo de los artículos
   que tienen `Conteo Base`** (los que no se contaron no aportan):
   `Conteo Base` = todo lo capturado del producto y `Diferencia` = suma de la
   diferencia de cada fila **al día de su propia captura** (`Filas con ambos`
-  indica sobre cuántas filas se calculó). `Existencia` es solo informativa.
+  indica sobre cuántas filas se calculó). Sin columna de existencia.
   Ordenada por magnitud de la diferencia; `Diferencia` en verde cuando es 0 y
   roja cuando no.
 * `DIFERENCIAS` — `DIFERENCIA` + `REVISAR_DUPLICADO` + `SIN_ALMACEN`, de mayor a menor diferencia.
 * `SIN_SISTEMA` — contado, no está en el sistema.
-* `SIN_CONTEO` — en el sistema, sin conteo aún.
-* `TODO` — el cruce completo.
+* `SIN_CONTEO` — en el sistema, sin conteo aún. **Única hoja con `Existencia`**
+  (el stock actual que queda por regularizar).
+* `TODO` — el cruce completo, **solo con las filas que tienen `Conteo Base`**
+  (los `SIN_CONTEO` se quedan en su hoja).
 * `SIN_SISTEMA_SIN_ALMACEN` — re-chequeo de todos los `SIN_SISTEMA` cruzados
   **por `Codigo + Serie` ignorando el almacén**: si el artículo sí existe en el
   sistema pero en otro almacén, se muestra con `Existe en sistema = Si`, los
-  almacenes/ existencia del sistema, el `Stock a fecha` en esos almacenes y la
-  diferencia contra el `Conteo Base`; si tampoco existe, `No`.
+  almacenes del sistema, el `Stock a fecha` en esos almacenes, `Mov. posterior`
+  y la diferencia contra el `Conteo Base`; si tampoco existe, `No`.
   Sirve para separar "de verdad no existe" de "está en el almacén equivocado".
 
 ## 6. Notas y casos especiales
@@ -213,9 +218,8 @@ Si no hay conexión a SQL Server, si la función no existe, o con
   `Observacion` (no es un error).
 * **Una clave del sistema cruzada por dos conteos** (p. ej. un conteo con
   almacén vacío cruzado por `Codigo + Serie` + el conteo con el almacén real):
-  las dos filas se marcan `Existencia compartida con otro conteo`, pero en los
-  totales (`TOTALES` y `POR_CODIGO`) esa existencia se cuenta **una sola vez**,
-  porque es el mismo stock físico.
+  las dos filas se marcan `Clave del sistema compartida con otro conteo`, para
+  que se revise a mano (mismo stock físico contado dos veces).
 * **Fila duplicada idéntica** (misma ubicación, mismo conteo): va a
   `REVISAR_DUPLICADO` en vez de sumarse en silencio.
 * **`EXISTENCIA` con punto:** el sistema la trae como `DECIMAL(18,3)`, así que

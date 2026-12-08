@@ -106,7 +106,6 @@ CAMPOS = [
     ("factor", "Und x Present"),
     ("conteo", "Conteo"),
     ("base", "Conteo Base"),
-    ("existencia", "Existencia"),
     ("stock_fecha", "Stock a fecha"),
     ("diferencia", "Diferencia"),
     ("mov_post", "Mov. posterior"),
@@ -117,6 +116,13 @@ CAMPOS = [
     ("inventariadores", "Inventariadores"),
     ("filas", "Filas conteo"),
 ]
+
+# La existencia actual ya no aporta al analisis: la unica hoja que la
+# conserva es SIN_CONTEO (articulos con stock pendiente de regularizar).
+_i_base = [i for i, (c, _) in enumerate(CAMPOS) if c == "base"][0]
+CAMPOS_SIN_CONTEO = (CAMPOS[:_i_base + 1]
+                     + [("existencia", "Existencia")]
+                     + CAMPOS[_i_base + 1:])
 
 
 # ---------------------------------------------------------------------------
@@ -681,7 +687,7 @@ def cruzar(grupos_conteo, sistema, idx_codigo_serie=None):
     for lista in por_clave.values():
         if len(lista) > 1:
             for r in lista:
-                nota = "Existencia compartida con otro conteo ({} cruces)".format(len(lista))
+                nota = "Clave del sistema compartida con otro conteo ({} cruces)".format(len(lista))
                 r["observacion"] = (r["observacion"] + "; " + nota) if r["observacion"] else nota
 
     return resultados
@@ -704,47 +710,41 @@ COLUMNAS_TOTALES = [
     ("grupo", "Grupo"),
     ("filas", "Filas"),
     ("base", "Conteo Base"),
-    ("existencia", "Existencia"),
     ("diferencia", "Diferencia"),
     ("ambos", "Filas con ambos"),
     ("sin_sistema", "Sin sistema"),
     ("sin_conteo", "Sin conteo"),
 ]
 
-# La tabla por serie/lote agrega Codigo y Descripcion al final (mismas
-# columnas A..H, asi las dos tablas comparten el ancho de columna).
-COLUMNAS_TOTALES_SERIE = COLUMNAS_TOTALES + [
+# La tabla por serie/lote empieza con Codigo y Descripcion (columnas A y B),
+# de modo que su 'Grupo' (la serie/lote) cae en la columna C, alineada con el
+# 'Grupo' (almacen) de la otra tabla.
+COLUMNAS_TOTALES_SERIE = [
     ("codigo", "Codigo"),
     ("descripcion", "Descripcion"),
-]
+] + COLUMNAS_TOTALES
 
 
 def armar_totales(resultados, campo, excluir=None, con_articulo=False):
     """
     Totales agrupados por `campo` ('almacen' o 'serie').
 
-    'Conteo Base' suma solo lo capturado, 'Existencia' es el stock ACTUAL
-    (dato, no entra en la diferencia) y 'Diferencia' es la suma de las
+    'Conteo Base' suma solo lo capturado y 'Diferencia' es la suma de las
     diferencias de cada fila, calculadas contra el Stock a fecha; por eso
     tambien se devuelve 'Filas con ambos' para saber sobre cuantas filas se
-    calculo.
+    calculo.  La existencia actual no se muestra ni se suma.
 
     `excluir` descarta un grupo (p. ej. '-' en serie/lote, que es un conteo
     sin serie).  `con_articulo` agrega Codigo y Descripcion de cada grupo.
-
-    Si dos conteos cruzaron la misma clave del sistema (p. ej. un conteo con
-    almacen vacio cruzado por Codigo + Serie), su existencia se cuenta una
-    sola vez: es el mismo stock fisico, no dos.
     """
     grupos = {}
-    claves_vistas = set()
     for r in resultados:
         g = r.get(campo) or "(vacio)"
         if excluir is not None and g == excluir:
             continue
         t = grupos.get(g)
         if t is None:
-            t = {"grupo": g, "filas": 0, "base": 0.0, "existencia": 0.0,
+            t = {"grupo": g, "filas": 0, "base": 0.0,
                  "diferencia": 0.0, "ambos": 0, "sin_sistema": 0, "sin_conteo": 0}
             if con_articulo:
                 t["_codigos"] = set()
@@ -758,12 +758,6 @@ def armar_totales(resultados, campo, excluir=None, con_articulo=False):
                 t["_descripciones"].add(str(r["descripcion"]))
         if isinstance(r.get("base"), (int, float)):
             t["base"] += r["base"]
-        if isinstance(r.get("existencia"), (int, float)):
-            sk = r.get("_sistema_clave")
-            if sk is None or sk not in claves_vistas:
-                t["existencia"] += r["existencia"]
-            if sk:
-                claves_vistas.add(sk)
         if isinstance(r.get("diferencia"), (int, float)):
             t["diferencia"] += r["diferencia"]
             t["ambos"] += 1
@@ -788,7 +782,7 @@ def armar_totales(resultados, campo, excluir=None, con_articulo=False):
     filas = sorted(grupos.values(),
                    key=lambda t: (-abs(t["diferencia"]), t["grupo"]))
 
-    columnas = ("filas", "base", "existencia", "diferencia", "ambos",
+    columnas = ("filas", "base", "diferencia", "ambos",
                 "sin_sistema", "sin_conteo")
     total = {"grupo": "TOTAL"}
     for c in columnas:
@@ -801,7 +795,7 @@ def armar_totales(resultados, campo, excluir=None, con_articulo=False):
             total[c] += t[c]
     filas.append(total)
     for t in filas:
-        for c in ("base", "existencia", "diferencia"):
+        for c in ("base", "diferencia"):
             t[c] = num_bonito(t[c])
     return filas
 
@@ -811,7 +805,6 @@ COLUMNAS_CODIGO = [
     ("descripcion", "Descripcion"),
     ("filas", "Filas"),
     ("base", "Conteo Base"),
-    ("existencia", "Existencia"),
     ("diferencia", "Diferencia"),
     ("ambos", "Filas con ambos"),
     ("sin_sistema", "Sin sistema"),
@@ -829,17 +822,15 @@ def armar_totales_codigo(resultados):
     captura (Conteo Base - Stock a fecha); 'Filas con ambos' indica sobre
     cuantas filas se calculo (las que no tienen stock a fecha quedan fuera).
 
-    'Existencia' es solo el stock actual del sistema (dato informativo, no
-    entra en la diferencia).
+    La existencia actual no se muestra ni se suma.
     """
     grupos = {}
-    claves_vistas = set()
     for r in resultados:
         cod = r.get("codigo") or "(vacio)"
         g = grupos.get(cod)
         if g is None:
             g = {"grupo": cod, "descripcion": "", "filas": 0, "base": 0.0,
-                 "existencia": 0.0, "diferencia": 0.0, "ambos": 0,
+                 "diferencia": 0.0, "ambos": 0,
                  "sin_sistema": 0, "sin_conteo": 0}
             grupos[cod] = g
         g["filas"] += 1
@@ -847,12 +838,6 @@ def armar_totales_codigo(resultados):
             g["descripcion"] = r["descripcion"]
         if isinstance(r.get("base"), (int, float)):
             g["base"] += r["base"]
-        if isinstance(r.get("existencia"), (int, float)):
-            sk = r.get("_sistema_clave")
-            if sk is None or sk not in claves_vistas:
-                g["existencia"] += r["existencia"]
-            if sk:
-                claves_vistas.add(sk)
         if isinstance(r.get("diferencia"), (int, float)):
             g["diferencia"] += r["diferencia"]
             g["ambos"] += 1
@@ -870,16 +855,16 @@ def armar_totales_codigo(resultados):
     filas.sort(key=lambda t: (-abs(t["diferencia"] or 0.0), t["grupo"]))
 
     total = {"grupo": "TOTAL", "descripcion": "", "filas": 0, "base": 0.0,
-             "existencia": 0.0, "diferencia": 0.0, "ambos": 0,
+             "diferencia": 0.0, "ambos": 0,
              "sin_sistema": 0, "sin_conteo": 0}
     for t in filas:
-        for c in ("filas", "base", "existencia", "diferencia", "ambos",
+        for c in ("filas", "base", "diferencia", "ambos",
                   "sin_sistema", "sin_conteo"):
             total[c] += t[c] or 0
     total["diferencia"] = None if total["ambos"] == 0 else total["diferencia"]
     filas.append(total)
     for t in filas:
-        for c in ("base", "existencia", "diferencia"):
+        for c in ("base", "diferencia"):
             if t[c] is None:
                 continue
             t[c] = num_bonito(t[c])
@@ -889,7 +874,9 @@ def armar_totales_codigo(resultados):
 def revisar_sin_almacen(resultados, sistema, idx_codigo_serie):
     """
     Revisa los SIN_SISTEMA quitando el almacen de la clave: si el codigo+serie
-    si existe en el sistema (en otro almacen), se muestra con su existencia.
+    si existe en el sistema (en otro almacen), se muestra con esos almacenes.
+    La 'Diferencia' se rellena despues con el Stock a fecha de esos almacenes
+    (consultar_stock_fecha_sin_alm); la existencia actual no se muestra.
     """
     filas = []
     for r in resultados:
@@ -899,23 +886,16 @@ def revisar_sin_almacen(resultados, sistema, idx_codigo_serie):
         candidatos = idx_codigo_serie.get(
             "{}|{}".format(norm_texto(r["codigo"]), norm_serie(r["serie"])), [])
         almacenes = []
-        existencia = 0.0
         for k in candidatos:
             reg = sistema[k]
-            almacenes.append("{} ({})".format(reg["almacen"], num_bonito(reg["existencia"])))
-            existencia += reg["existencia"]
+            almacenes.append(str(reg["almacen"]))
 
-        base = r["base"] if isinstance(r["base"], (int, float)) else None
         if candidatos:
             existe = "Si"
             observacion = "El sistema lo tiene en: " + ", ".join(almacenes)
-            diferencia = (base - existencia) if base is not None else None
-            delta_abs = abs(diferencia) if diferencia is not None else 0.0
         else:
             existe = "No"
             observacion = "Tampoco aparece en el sistema ignorando el almacen"
-            diferencia = None
-            delta_abs = 0.0
 
         filas.append({
             "codigo": r["codigo"],
@@ -928,16 +908,16 @@ def revisar_sin_almacen(resultados, sistema, idx_codigo_serie):
             "fecha": r.get("fecha", ""),
             "existe": existe,
             "almacenes_sistema": ", ".join(almacenes),
-            "existencia": num_bonito(existencia) if candidatos else "",
             "stock_fecha": "",
-            "diferencia": num_bonito(diferencia) if diferencia is not None else "",
+            "mov_post": "",
+            "diferencia": "",
             "observacion": observacion,
             "_existe": existe == "Si",
             "_candidatos": list(candidatos),
-            "_delta_abs": delta_abs,
+            "_delta_abs": 0.0,
         })
 
-    filas.sort(key=lambda f: (not f["_existe"], -f["_delta_abs"], f["codigo"]))
+    filas.sort(key=lambda f: (not f["_existe"], f["codigo"]))
     return filas
 
 
@@ -952,8 +932,8 @@ COLUMNAS_SIN_ALM = [
     ("fecha", "Fecha conteo"),
     ("existe", "Existe en sistema"),
     ("almacenes_sistema", "Almacen(es) del sistema"),
-    ("existencia", "Existencia sistema"),
     ("stock_fecha", "Stock a fecha"),
+    ("mov_post", "Mov. posterior"),
     ("diferencia", "Diferencia"),
     ("observacion", "Observacion"),
 ]
@@ -1246,12 +1226,13 @@ def consultar_stock_fecha_sin_alm(config, filas, sistema, log=print):
 
 
 def escribir_bloque(hoja, fila_titulo, titulo, encabezados, filas,
-                    cabecera_fill, cabecera_font, borde, resaltar_ultima=False):
+                    cabecera_fill, cabecera_font, borde, resaltar_ultima=False,
+                    columna=1):
     """Escribe un titulo + tabla de encabezados + filas y devuelve la siguiente fila."""
-    hoja.cell(row=fila_titulo, column=1, value=titulo).font = Font(
+    hoja.cell(row=fila_titulo, column=columna, value=titulo).font = Font(
         bold=True, size=12, color="1F4E79")
     fila = fila_titulo + 1
-    for i, encabezado in enumerate(encabezados, start=1):
+    for i, encabezado in enumerate(encabezados, start=columna):
         celda = hoja.cell(row=fila, column=i, value=encabezado)
         celda.fill = cabecera_fill
         celda.font = cabecera_font
@@ -1260,7 +1241,7 @@ def escribir_bloque(hoja, fila_titulo, titulo, encabezados, filas,
     fila += 1
     ultima = fila + len(filas) - 1
     for registro in filas:
-        for i, valor in enumerate(registro, start=1):
+        for i, valor in enumerate(registro, start=columna):
             celda = hoja.cell(row=fila, column=i, value=valor)
             celda.border = borde
             if resaltar_ultima and fila == ultima:
@@ -1316,30 +1297,36 @@ def escribir_excel(resultados, tabla, ruta, meta, totales_almacen, totales_serie
     ws["A1"] = "TOTALES POR ALMACEN Y POR SERIE / LOTE"
     ws["A1"].font = Font(size=14, bold=True, color="1F4E79")
     ws["A2"] = ("'Diferencia' = Conteo Base - Stock a fecha (stock al inicio del dia en que "
-                "se capturo, con dbo.fn_stock_articulo); 'Existencia' es solo el stock actual "
-                "del sistema, dato informativo que NO entra en la diferencia. "
-                "'Filas con ambos' indica sobre cuantas filas se calculo. En la tabla por "
-                "serie/lote no se consideran las filas sin serie ('-').")
+                "se capturo, con dbo.fn_stock_articulo). 'Filas con ambos' indica sobre "
+                "cuantas filas se calculo. En la tabla por serie/lote van primero Codigo y "
+                "Descripcion y no se consideran las filas sin serie ('-').")
     ws["A2"].font = Font(italic=True, color="595959")
 
-    encabezados_tot = [e for _, e in COLUMNAS_TOTALES]
-    fila = escribir_bloque(
-        ws, 4, "POR ALMACEN", encabezados_tot,
-        [[t.get(c, "") for c, _ in COLUMNAS_TOTALES] for t in totales_almacen],
-        cabecera_fill, cabecera_font, borde, resaltar_ultima=True)
+    # La tabla por serie/lote empieza en la columna A (Codigo, Descripcion,
+    # Grupo, ...); la de almacen empieza en la columna C para que su 'Grupo'
+    # quede alineado con el de la otra tabla (A y B quedan vacias).
     encabezados_serie = [e for _, e in COLUMNAS_TOTALES_SERIE]
-    escribir_bloque(
-        ws, fila, "POR SERIE / LOTE  (sin series '-')", encabezados_serie,
+    fila = escribir_bloque(
+        ws, 4, "POR SERIE / LOTE  (sin series '-')", encabezados_serie,
         [[t.get(c, "") for c, _ in COLUMNAS_TOTALES_SERIE] for t in totales_serie],
         cabecera_fill, cabecera_font, borde, resaltar_ultima=True)
+    encabezados_tot = [e for _, e in COLUMNAS_TOTALES]
+    escribir_bloque(
+        ws, fila, "POR ALMACEN", encabezados_tot,
+        [[t.get(c, "") for c, _ in COLUMNAS_TOTALES] for t in totales_almacen],
+        cabecera_fill, cabecera_font, borde, resaltar_ultima=True, columna=3)
 
-    anchos_tot = {"Grupo": 34, "Filas": 8, "Conteo Base": 14, "Existencia": 14,
-                  "Diferencia": 14, "Filas con ambos": 17, "Sin sistema": 12, "Sin conteo": 12}
-    for i, encabezado in enumerate(encabezados_tot, start=1):
+    anchos_tot = {"Codigo": 24, "Descripcion": 52, "Grupo": 34, "Filas": 8,
+                  "Conteo Base": 14, "Diferencia": 14, "Filas con ambos": 17,
+                  "Sin sistema": 12, "Sin conteo": 12}
+    for i, encabezado in enumerate(encabezados_serie, start=1):
         ws.column_dimensions[get_column_letter(i)].width = anchos_tot.get(encabezado, 14)
-    # Columnas extra de la tabla por serie/lote (Codigo y Descripcion)
-    ws.column_dimensions[get_column_letter(len(encabezados_tot) + 1)].width = 22
-    ws.column_dimensions[get_column_letter(len(encabezados_tot) + 2)].width = 52
+    # La tabla por almacen se escribe a partir de la columna C: respeta el
+    # ancho ya puesto si comparte encabezado.
+    for i, encabezado in enumerate(encabezados_tot, start=3):
+        letra = get_column_letter(i)
+        ws.column_dimensions[letra].width = max(
+            ws.column_dimensions[letra].width or 0, anchos_tot.get(encabezado, 14))
 
     # ---- Hoja POR_CODIGO (gran total por producto) ----
     ws = wb.create_sheet("POR_CODIGO")
@@ -1349,8 +1336,7 @@ def escribir_excel(resultados, tabla, ruta, meta, totales_almacen, totales_serie
                 "'Diferencia' suma la diferencia de CADA FILA al dia de su propia captura "
                 "(Conteo Base - Stock a fecha, dbo.fn_stock_articulo) y 'Filas con ambos' "
                 "indica sobre cuantas filas se calculo; las series sin conteo se muestran "
-                "pero no aportan diferencia. 'Existencia' es solo el stock actual, dato "
-                "informativo que NO entra en la diferencia.")
+                "pero no aportan diferencia.")
     ws["A2"].font = Font(italic=True, color="595959")
 
     encabezados_cod = [e for _, e in COLUMNAS_CODIGO]
@@ -1372,7 +1358,7 @@ def escribir_excel(resultados, tabla, ruta, meta, totales_almacen, totales_serie
                 celda.font = Font(color="9C0006", bold=True)
 
     anchos_cod = {"Codigo": 22, "Descripcion": 52, "Filas": 8, "Conteo Base": 14,
-                  "Existencia": 14, "Diferencia": 14, "Filas con ambos": 17,
+                  "Diferencia": 14, "Filas con ambos": 17,
                   "Sin sistema": 12, "Sin conteo": 12}
     for i, encabezado in enumerate(encabezados_cod, start=1):
         ws.column_dimensions[get_column_letter(i)].width = anchos_cod.get(encabezado, 14)
@@ -1382,24 +1368,28 @@ def escribir_excel(resultados, tabla, ruta, meta, totales_almacen, totales_serie
             get_column_letter(len(encabezados_cod)), ws.max_row - 1)
 
     # ---- Hojas de detalle ----
+    # 'TODO' solo muestra lo que tiene Conteo Base: los SIN_CONTEO (en el
+    # sistema, sin captura) se quedan en su propia hoja.
     hojas = [
-        ("DIFERENCIAS",
+        ("DIFERENCIAS", CAMPOS,
          [r for r in resultados if r["estado"] in ("DIFERENCIA", "REVISAR_DUPLICADO", "SIN_ALMACEN")],
          lambda r: -r["_delta_abs"]),
-        ("SIN_SISTEMA",
+        ("SIN_SISTEMA", CAMPOS,
          [r for r in resultados if r["estado"] == "SIN_SISTEMA"],
          lambda r: r["codigo"]),
-        ("SIN_CONTEO",
+        # Unica hoja con la columna Existencia (stock pendiente de regularizar).
+        ("SIN_CONTEO", CAMPOS_SIN_CONTEO,
          [r for r in resultados if r["estado"] == "SIN_CONTEO"],
          lambda r: r["codigo"]),
-        ("TODO", resultados,
+        ("TODO", CAMPOS,
+         [r for r in resultados if isinstance(r.get("base"), (int, float))],
          lambda r: (ESTADOS.index(r["estado"]) if r["estado"] in ESTADOS else 99, r["codigo"])),
     ]
 
-    for nombre, filas, orden in hojas:
+    for nombre, campos, filas, orden in hojas:
         hoja = wb.create_sheet(nombre)
-        hoja.append([encabezado for _, encabezado in CAMPOS])
-        for i, (_, encabezado) in enumerate(CAMPOS, start=1):
+        hoja.append([encabezado for _, encabezado in campos])
+        for i, (_, encabezado) in enumerate(campos, start=1):
             celda = hoja.cell(row=1, column=i)
             celda.fill = cabecera_fill
             celda.font = cabecera_font
@@ -1407,16 +1397,16 @@ def escribir_excel(resultados, tabla, ruta, meta, totales_almacen, totales_serie
             celda.border = borde
 
         for registro in sorted(filas, key=orden):
-            hoja.append([registro.get(campo, "") for campo, _ in CAMPOS])
+            hoja.append([registro.get(campo, "") for campo, _ in campos])
 
         # Colores por estado
-        col_estado = [c for c, (campo, _) in enumerate(CAMPOS, start=1) if campo == "estado"][0]
+        col_estado = [c for c, (campo, _) in enumerate(campos, start=1) if campo == "estado"][0]
         for fila_idx in range(2, hoja.max_row + 1):
             celda = hoja.cell(row=fila_idx, column=col_estado)
             fondo, texto = COLORES.get(celda.value, ("FFFFFF", "000000"))
             celda.fill = PatternFill("solid", fgColor=fondo)
             celda.font = Font(color=texto, bold=True)
-            for col_idx in range(1, len(CAMPOS) + 1):
+            for col_idx in range(1, len(campos) + 1):
                 hoja.cell(row=fila_idx, column=col_idx).border = borde
 
         # Anchos
@@ -1430,17 +1420,21 @@ def escribir_excel(resultados, tabla, ruta, meta, totales_almacen, totales_serie
             "Estado": 20,
             "Observacion": 62, "Ubicaciones": 26, "Inventariadores": 30, "Filas conteo": 12,
         }
-        for i, (_, encabezado) in enumerate(CAMPOS, start=1):
+        for i, (_, encabezado) in enumerate(campos, start=1):
             hoja.column_dimensions[get_column_letter(i)].width = anchos.get(encabezado, 16)
 
         hoja.freeze_panes = "A2"
         if hoja.max_row > 1:
-            hoja.auto_filter.ref = "A1:{}{}".format(get_column_letter(len(CAMPOS)), hoja.max_row)
+            hoja.auto_filter.ref = "A1:{}{}".format(get_column_letter(len(campos)), hoja.max_row)
 
     # ---- Hoja SIN_SISTEMA_SIN_ALMACEN ----
     hoja = wb.create_sheet("SIN_SISTEMA_SIN_ALMACEN")
     hoja["A1"] = "CONTADO PERO NO ESTA EN EL SISTEMA (cruzado sin considerar el almacen)"
     hoja["A1"].font = Font(size=13, bold=True, color="1F4E79")
+    hoja["A2"] = ("'Diferencia' = Conteo Base - Stock a fecha en los almacenes donde el "
+                  "sistema si tiene el articulo (cuando se calculo; si la fila no tiene "
+                  "fecha o no se pudo consultar, queda vacia).")
+    hoja["A2"].font = Font(italic=True, color="595959")
     encabezados_sin_alm = [e for _, e in COLUMNAS_SIN_ALM]
     escribir_bloque(
         hoja, 3, "Se busca por Codigo + Serie/Lote en cualquier almacen",
@@ -1461,8 +1455,8 @@ def escribir_excel(resultados, tabla, ruta, meta, totales_almacen, totales_serie
     anchos_sin_alm = {
         "Codigo": 16, "Descripcion": 50, "Serie/Lote": 14, "Almacen (conteo)": 30,
         "Presentacion": 13, "Conteo": 10, "Conteo Base": 12, "Fecha conteo": 13,
-        "Existe en sistema": 17, "Almacen(es) del sistema": 44, "Existencia sistema": 17,
-        "Stock a fecha": 14, "Diferencia": 12,
+        "Existe en sistema": 17, "Almacen(es) del sistema": 44,
+        "Stock a fecha": 14, "Mov. posterior": 14, "Diferencia": 12,
         "Observacion": 56,
     }
     for i, encabezado in enumerate(encabezados_sin_alm, start=1):
@@ -1479,18 +1473,20 @@ def escribir_csvs(resultados, tabla, ruta_base):
     """Alternativa cuando openpyxl no esta instalado."""
     rutas = []
     grupos = {
-        "_diferencias": [r for r in resultados if r["estado"] in ("DIFERENCIA", "REVISAR_DUPLICADO", "SIN_ALMACEN")],
-        "_sin_sistema": [r for r in resultados if r["estado"] == "SIN_SISTEMA"],
-        "_sin_conteo": [r for r in resultados if r["estado"] == "SIN_CONTEO"],
-        "_todo": resultados,
+        "_diferencias": ([r for r in resultados
+                          if r["estado"] in ("DIFERENCIA", "REVISAR_DUPLICADO", "SIN_ALMACEN")], CAMPOS),
+        "_sin_sistema": ([r for r in resultados if r["estado"] == "SIN_SISTEMA"], CAMPOS),
+        "_sin_conteo": ([r for r in resultados if r["estado"] == "SIN_CONTEO"],
+                        CAMPOS_SIN_CONTEO),
+        "_todo": ([r for r in resultados if isinstance(r.get("base"), (int, float))], CAMPOS),
     }
-    for sufijo, filas in grupos.items():
+    for sufijo, (filas, campos) in grupos.items():
         ruta = ruta_base + sufijo + ".csv"
         with open(ruta, "w", encoding="utf-8-sig", newline="") as f:
-            escritor = csv.DictWriter(f, fieldnames=[c for c, _ in CAMPOS], extrasaction="ignore")
+            escritor = csv.DictWriter(f, fieldnames=[c for c, _ in campos], extrasaction="ignore")
             escritor.writeheader()
             for fila in filas:
-                escritor.writerow({c: fila.get(c, "") for c, _ in CAMPOS})
+                escritor.writerow({c: fila.get(c, "") for c, _ in campos})
         rutas.append(ruta)
     return rutas
 
@@ -1604,7 +1600,12 @@ def ejecutar(ruta_conteos, ruta_sistema=None, barrido=None, salida=None,
     sin_sistema_sin_alm = revisar_sin_almacen(resultados, sistema, idx)
     if stock_fecha:
         consultar_stock_fecha_sin_alm(config, sin_sistema_sin_alm, sistema, log=log)
+        # Con el stock a fecha ya calculado se puede ordenar por magnitud.
+        sin_sistema_sin_alm.sort(
+            key=lambda f: (not f["_existe"], -f["_delta_abs"], f["codigo"]))
     totales_codigo = armar_totales_codigo(resultados)
+    # Filas que entran a la hoja TODO: solo las que tienen Conteo Base.
+    filas_todo = [r for r in resultados if isinstance(r.get("base"), (int, float))]
 
     # 5. Salida
     if salida:
@@ -1621,6 +1622,8 @@ def ejecutar(ruta_conteos, ruta_sistema=None, barrido=None, salida=None,
         ("Origen del sistema", origen),
         ("Claves de sistema", len(sistema)),
         ("Barridos presentes", ", ".join(barridos) if barridos else "-"),
+        ("Filas en TODO (solo con Conteo Base)",
+         "{} de {}".format(len(filas_todo), len(resultados))),
     ]
     if stock_fecha:
         meta.append((
