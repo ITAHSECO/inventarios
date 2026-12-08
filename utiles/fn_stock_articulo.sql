@@ -1,9 +1,15 @@
 -- ============================================================================
--- FUNCION PROPUESTA: dbo.fn_stock_articulo  (STOCK A UNA FECHA, POR RECONSTRUKCION HACIA ATRAS)
+-- FUNCION: dbo.fn_stock_articulo  (STOCK A UNA FECHA, POR RECONSTRUCCION HACIA ATRAS)
 -- ============================================================================
--- ESTADO: PROPUESTA. Este archivo NO se ha ejecutado en la base de datos.
---         Aplicar solo con visto bueno del usuario (requiere permiso
---         CREATE FUNCTION en RSFACCAR).
+-- ESTADO: APLICADA el 2026-12-08 en RSFACCAR (con visto bueno del usuario).
+--         Verificada: 8 pruebas OK + smoke test de 200 pares (0 errores).
+--
+-- Ajustes hechos al aplicar (y ya reflejados aqui):
+--   * Se quito SET NOCOUNT ON del cuerpo: SQL Server no lo permite dentro
+--     de una funcion.
+--   * @fecha NULL: en vez de '19000101' (que restaba TODO el historial y
+--     daba stock_fecha = 0) se usa '99991231', de modo que no resta
+--     ningun movimiento y stock_fecha = stock_base (stock actual).
 --
 -- Base   : RSFACCAR (SQL Server 2014)   Servidor: 192.168.1.251,1433
 -- Archivo tipo: SQL Server (por eso vive en utiles/ y no en back/migrations/).
@@ -62,9 +68,11 @@ RETURNS @resultado TABLE
 )
 AS
 BEGIN
-    SET NOCOUNT ON;
+    -- (SET NOCOUNT ON no esta permitido dentro de una funcion)
 
-    SET @fecha = ISNULL(@fecha, '19000101');
+    -- @fecha NULL = sin corte: se pone una fecha futura para que no
+    -- resta NINGUN movimiento y stock_fecha = stock_base (stock actual).
+    SET @fecha = ISNULL(@fecha, '99991231');
 
     DECLARE @maneja CHAR(1);
     SELECT @maneja = CASE WHEN AR_CFLOTE = 'S' OR AR_CFSERIE = 'S'
@@ -292,5 +300,7 @@ GO
 -- 5) Chequeo de que la fecha NULL devuelve el stock actual:
 -- SELECT * FROM dbo.fn_stock_articulo('13860', '0001', NULL, NULL);
 -- ============================================================================
--- FIN - nada de este archivo esta aplicado todavia.
+-- FIN - funcion creada y verificada en RSFACCAR el 2026-12-08.
+-- Para regenerarla desde cero: DROP FUNCTION [dbo].[fn_stock_articulo]; y
+-- luego ejecutar el CREATE FUNCTION de este archivo.
 -- ============================================================================
