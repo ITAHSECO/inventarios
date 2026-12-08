@@ -108,6 +108,10 @@ CAMPOS = [
     ("base", "Conteo Base"),
     ("existencia", "Existencia"),
     ("diferencia", "Diferencia"),
+    ("stock_fecha", "Stock a fecha"),
+    ("dif_fecha", "Dif a fecha"),
+    ("mov_post", "Mov. posterior"),
+    ("fecha", "Fecha conteo"),
     ("estado", "Estado"),
     ("observacion", "Observacion"),
     ("ubicaciones", "Ubicaciones"),
@@ -161,13 +165,22 @@ def norm_serie(valor):
     return t or "0"
 
 
+# Descripcion normalizada -> descripcion canonica de ALMACENES, para igualar
+# variantes como "MERCADERIA VENCIDO Y/O DETER." (maestra) vs "...DETER" (CSV).
+_ALM_DESC = {norm_texto(v): v for v in ALMACENES.values()}
+
+
 def norm_almacen(valor):
     """Iguala almacen: acepta codigo (0001) o descripcion (ALMACEN PRINCIPAL)."""
     t = norm_texto(valor)
     if t in ("", "NONE", "NULL"):
         return ""
-    if t in ALMACENES:
+    if t in ALMACENES:                     # codigo -> descripcion canonica
         return ALMACENES[t]
+    if t in _ALM_DESC:                     # descripcion ya canonica
+        return _ALM_DESC[t]
+    if t.rstrip(".") in _ALM_DESC:         # "...DETER." -> "...DETER"
+        return _ALM_DESC[t.rstrip(".")]
     return t
 
 
@@ -213,8 +226,44 @@ def num_bonito(valor):
     return round(valor, 2)
 
 
+def fecha_a_aammdd(valor):
+    """
+    Fecha del CSV de conteos a 'AAAAMMDD' para dbo.fn_stock_articulo.
+
+    Acepta ISO ('2026-12-02T15:53:47.939343+00:00') y dd/mm/aaaa.  Las
+    capturas van de 13:00 a 22:00 UTC (08:00 a 17:00 en Lima), asi que la
+    fecha UTC es la misma que la fecha local.
+    """
+    t = (valor or "").strip()
+    m = re.match(r"^(\d{4})-(\d{1,2})-(\d{1,2})", t)
+    if m:
+        return "{:0>4}{:0>2}{:0>2}".format(
+            int(m.group(1)), int(m.group(2)), int(m.group(3)))
+    m = re.match(r"^(\d{1,2})[/-](\d{1,2})[/-](\d{4})", t)
+    if m:
+        return "{:0>4}{:0>2}{:0>2}".format(
+            int(m.group(3)), int(m.group(2)), int(m.group(1)))
+    return ""
+
+
 def clave(codigo, serie, almacen):
     return "{}|{}|{}".format(norm_texto(codigo), norm_serie(serie), norm_almacen(almacen))
+
+
+def _conexion(config):
+    """Conexion pyodbc a SQL Server a partir de la config (.env / CLI)."""
+    partes = [
+        "DRIVER={}".format(config["SQL_DRIVER"]),
+        "SERVER={}".format(config["SQL_SERVER"]),
+        "DATABASE={}".format(config["SQL_DATABASE"]),
+        "TIMEOUT={}".format(config["SQL_TIMEOUT"]),
+    ]
+    if config["SQL_AUTH"].lower() == "sql":
+        partes.append("UID={}".format(config["SQL_USER"]))
+        partes.append("PWD={}".format(config["SQL_PASSWORD"]))
+    else:
+        partes.append("Trusted_Connection=yes")
+    return pyodbc.connect(";".join(partes))
 
 
 def ejecutar_sp(config, log=print):
@@ -231,21 +280,9 @@ def ejecutar_sp(config, log=print):
     if not re.match(r"^[A-Za-z0-9_$.]+$", sp):
         sys.exit("Nombre de SP invalido: {!r}".format(sp))
 
-    partes = [
-        "DRIVER={}".format(config["SQL_DRIVER"]),
-        "SERVER={}".format(config["SQL_SERVER"]),
-        "DATABASE={}".format(config["SQL_DATABASE"]),
-        "TIMEOUT={}".format(config["SQL_TIMEOUT"]),
-    ]
-    if config["SQL_AUTH"].lower() == "sql":
-        partes.append("UID={}".format(config["SQL_USER"]))
-        partes.append("PWD={}".format(config["SQL_PASSWORD"]))
-    else:
-        partes.append("Trusted_Connection=yes")
-
     log("Conectando a {} / {} ...".format(config["SQL_SERVER"], config["SQL_DATABASE"]))
     try:
-        conn = pyodbc.connect(";".join(partes))
+        conn = _conexion(config)
     except pyodbc.Error as e:
         sys.exit(
             "Error de conexion SQL Server:\n  {}\n\n"
@@ -440,6 +477,7 @@ def agrupar_conteos(filas):
                 "serie_norm": norm_serie(serie),
                 "almacen": norm_almacen(almacen),
                 "almacen_vacio": not norm_almacen(almacen),
+                "fecha": "",
                 "presentaciones": [],
                 "factores": [],
                 "conteo": 0.0,
@@ -455,6 +493,11 @@ def agrupar_conteos(filas):
         grupo["conteo"] += conteo
         grupo["base"] += base
         grupo["filas"] += 1
+        # La fecha del conteo (la mas temprana del grupo) es el corte para
+        # recalcular el stock a ese dia con dbo.fn_stock_articulo.
+        fecha = (fila.get("fecha") or "").strip()[:10]   # solo AAAA-MM-DD
+        if fecha and (not grupo["fecha"] or fecha < grupo["fecha"]):
+            grupo["fecha"] = fecha
         grupo["detalles"].append({
             "ubicacion": fila.get("ubicacion", ""),
             "conteo": conteo,
@@ -575,6 +618,10 @@ def cruzar(grupos_conteo, sistema, idx_codigo_serie=None):
             "base": num_bonito(grupo["base"]),
             "existencia": num_bonito(existencia) if existencia is not None else "",
             "diferencia": num_bonito(diferencia) if diferencia is not None else "",
+            "stock_fecha": "",
+            "dif_fecha": "",
+            "mov_post": "",
+            "fecha": grupo.get("fecha", ""),
             "estado": estado,
             "observacion": "; ".join(obs),
             "ubicaciones": ", ".join(grupo["ubicaciones"][:4]) + (
@@ -584,6 +631,9 @@ def cruzar(grupos_conteo, sistema, idx_codigo_serie=None):
                 if len(grupo["inventariadores"]) > 2 else ""),
             "filas": grupo["filas"],
             "_sistema_clave": sistema_clave,
+            # Serie tal como la tiene el sistema (para llamar a
+            # dbo.fn_stock_articulo); None = la clave no esta en el sistema.
+            "_serie_raw": reg["serie_raw"] if reg is not None else None,
             "_delta_abs": abs(diferencia) if diferencia is not None else 0.0,
         })
 
@@ -604,12 +654,17 @@ def cruzar(grupos_conteo, sistema, idx_codigo_serie=None):
             "base": "",
             "existencia": num_bonito(reg["existencia"]),
             "diferencia": "",
+            "stock_fecha": "",
+            "dif_fecha": "",
+            "mov_post": "",
+            "fecha": "",
             "estado": "SIN_CONTEO",
             "observacion": "En el sistema; aun no tiene conteo capturado",
             "ubicaciones": "",
             "inventariadores": "",
             "filas": 0,
             "_sistema_clave": k,
+            "_serie_raw": reg["serie_raw"],
             "_delta_abs": 0.0,
         })
 
@@ -846,6 +901,152 @@ COLUMNAS_SIN_ALM = [
 ]
 
 
+# ---------------------------------------------------------------------------
+# Stock a la fecha del conteo (dbo.fn_stock_articulo en SQL Server)
+# ---------------------------------------------------------------------------
+def consultar_stock_fecha(config, resultados, log=print):
+    """
+    Rellena 'stock_fecha', 'dif_fecha' y 'mov_post' de cada fila que tiene
+    fecha de conteo, usando la funcion dbo.fn_stock_articulo de SQL Server:
+
+      stock_fecha = stock al INICIO del dia del conteo (reconstruccion
+                    hacia atras desde el stock actual)
+      dif_fecha   = Conteo Base - stock_fecha   (la diferencia recalada)
+      mov_post    = movimientos del sistema entre el conteo y hoy
+
+    Solo consulta filas con fecha; SIN_CONTEO no tiene fecha y se queda
+    vacio.  Si no hay conexion o la funcion no existe, deja las columnas
+    vacias y no corta el reporte.  Devuelve las filas calculadas.
+    """
+    if pyodbc is None:
+        log("Sin pyodbc: se omiten las columnas de stock a fecha.")
+        return 0
+    if not config.get("SQL_SERVER") or not config.get("SQL_DATABASE"):
+        log("Sin conexion a SQL Server: se omiten las columnas de stock a fecha.")
+        return 0
+
+    pendientes = [r for r in resultados if r.get("fecha")]
+    if not pendientes:
+        return 0
+
+    conn = None
+    try:
+        conn = _conexion(config)
+        cursor = conn.cursor()
+
+        # Mapa descripcion/codigo de almacen -> codigo (la funcion espera el
+        # codigo char(4); el reporte trae la descripcion).
+        try:
+            cursor.execute("SELECT A1_CALMA, A1_CDESCRI FROM AL0007ALMA")
+            mapa_alm = {}
+            for cod, desc in cursor.fetchall():
+                cod = str(cod).strip()
+                mapa_alm[norm_almacen(cod)] = cod
+                mapa_alm[norm_almacen(desc)] = cod
+        except pyodbc.Error:
+            mapa_alm = {norm_almacen(d): c for c, d in ALMACENES.items()}
+
+        # Una solicitud por (codigo, almacen, serie, fecha): varias filas del
+        # reporte pueden compartir la misma consulta.
+        ids = {}
+        filas = []              # (id, resultado)
+        sin_almacen = 0
+        for r in pendientes:
+            fecha = fecha_a_aammdd(r.get("fecha", ""))
+            if not fecha:
+                continue
+            cod_alm = mapa_alm.get(norm_almacen(r.get("almacen", "")))
+            if not cod_alm:
+                sin_almacen += 1
+                continue
+            # Serie: se pasa la que tiene el SISTEMA (SR_CSERIE es char(18);
+            # el CSV trae series libres de hasta 97 chars que nunca cruzarian).
+            # Si la clave no esta en el sistema se consulta NULL = TOTAL del
+            # articulo en el almacen, para ver si el sistema tenia stock.
+            serie_raw = r.get("_serie_raw")
+            if serie_raw is None:
+                serie = ""
+            else:
+                serie = ("" if norm_serie(serie_raw) == "-"
+                         else str(serie_raw).strip())[:50]
+            solicitud = (norm_texto(r.get("codigo")), cod_alm, serie, fecha)
+            if solicitud not in ids:
+                ids[solicitud] = len(ids) + 1
+            filas.append((ids[solicitud], r))
+
+        if not filas:
+            log("Stock a fecha: nada que calcular"
+                " ({} filas con almacen sin mapear).".format(sin_almacen))
+            return 0
+
+        cursor.execute(
+            "CREATE TABLE #stockq (id INT PRIMARY KEY, cod VARCHAR(30), "
+            "alm CHAR(4), serie VARCHAR(50), fecha CHAR(8))")
+        cursor.executemany(
+            "INSERT INTO #stockq (id, cod, alm, serie, fecha) VALUES (?, ?, ?, ?, ?)",
+            [(pid, cod, alm, serie, fecha)
+             for (cod, alm, serie, fecha), pid in ids.items()])
+        cursor.execute("""
+            SELECT q.id, ISNULL(t.n_base, 0), ISNULL(t.n_mov, 0), ISNULL(t.n_fecha, 0)
+            FROM #stockq q
+            LEFT JOIN (
+                SELECT q2.id,
+                       SUM(r.stock_base)    AS n_base,
+                       SUM(r.mov_posterior) AS n_mov,
+                       SUM(r.stock_fecha)   AS n_fecha
+                FROM #stockq q2
+                CROSS APPLY dbo.fn_stock_articulo(q2.cod, q2.alm,
+                                                  NULLIF(q2.serie, ''),
+                                                  q2.fecha) r
+                GROUP BY q2.id
+            ) t ON t.id = q.id
+        """)
+        por_id = {f[0]: (float(f[1]), float(f[2]), float(f[3]))
+                  for f in cursor.fetchall()}
+    except Exception as e:      # noqa: BLE001 - el reporte no debe cortarse
+        log("No se pudo calcular el stock a fecha: {}".format(e))
+        return 0
+    finally:
+        if conn is not None:
+            conn.close()
+
+    rellenas = 0
+    for pid, r in filas:
+        if pid not in por_id:
+            continue
+        _base_sis, mov, stock = por_id[pid]
+        conteo_base = parse_numero(r.get("base"))
+        r["stock_fecha"] = num_bonito(stock)
+        r["mov_post"] = num_bonito(mov)
+        r["dif_fecha"] = num_bonito(conteo_base - stock)
+        rellenas += 1
+
+        notas = []
+        if (r.get("estado") == "DIFERENCIA"
+                and abs(conteo_base - stock) < 1e-9
+                and abs(mov) > 1e-9):
+            notas.append("Sin diferencia a la fecha del conteo: el movimiento "
+                         "posterior explica la diferencia")
+        elif r.get("estado") == "IGUAL" and abs(conteo_base - stock) >= 1e-9:
+            notas.append("A la fecha del conteo la diferencia era {}".format(
+                num_bonito(conteo_base - stock)))
+        elif abs(mov) > 1e-9:
+            notas.append("El sistema cambio {} unidades despues del conteo".format(
+                num_bonito(mov)))
+        if (r.get("_serie_raw") is None
+                and norm_serie(r.get("serie")) != "-"):
+            notas.append("Stock a fecha = total del articulo en el almacen "
+                         "(la clave no esta en el sistema)")
+        if notas:
+            r["observacion"] = ("; ".join([r["observacion"]] + notas)
+                                if r.get("observacion") else "; ".join(notas))
+
+    log("Stock a fecha: {} filas calculadas ({} consultas distintas){}".format(
+        rellenas, len(ids),
+        "; {} filas con almacen sin mapear".format(sin_almacen) if sin_almacen else ""))
+    return rellenas
+
+
 def escribir_bloque(hoja, fila_titulo, titulo, encabezados, filas,
                     cabecera_fill, cabecera_font, borde, resaltar_ultima=False):
     """Escribe un titulo + tabla de encabezados + filas y devuelve la siguiente fila."""
@@ -1020,7 +1221,10 @@ def escribir_excel(resultados, tabla, ruta, meta, totales_almacen, totales_serie
         anchos = {
             "Codigo": 16, "Descripcion": 52, "Marca": 24, "Serie/Lote": 14,
             "Almacen": 30, "Presentacion": 14, "Und x Present": 13, "Conteo": 10,
-            "Conteo Base": 12, "Existencia": 12, "Diferencia": 12, "Estado": 20,
+            "Conteo Base": 12, "Existencia": 12, "Diferencia": 12,
+            "Stock a fecha": 14, "Dif a fecha": 13, "Mov. posterior": 14,
+            "Fecha conteo": 13,
+            "Estado": 20,
             "Observacion": 62, "Ubicaciones": 26, "Inventariadores": 30, "Filas conteo": 12,
         }
         for i, (_, encabezado) in enumerate(CAMPOS, start=1):
@@ -1126,7 +1330,7 @@ def construir_config(args=None):
 
 
 def ejecutar(ruta_conteos, ruta_sistema=None, barrido=None, salida=None,
-             config=None, log=print):
+             config=None, stock_fecha=True, log=print):
     """Corre todo el circuito y devuelve la ruta del reporte generado."""
     if not ruta_conteos:
         raise SystemExit("Falta el CSV de conteos.")
@@ -1169,6 +1373,10 @@ def ejecutar(ruta_conteos, ruta_sistema=None, barrido=None, salida=None,
     # 3. Cruce
     idx = indice_codigo_serie(sistema)
     resultados = cruzar(grupos, sistema, idx)
+
+    # 3b. Stock al inicio del dia del conteo (dbo.fn_stock_articulo)
+    n_stock = consultar_stock_fecha(config, resultados, log=log) if stock_fecha else 0
+
     tabla = resumen(resultados)
 
     log("")
@@ -1202,6 +1410,11 @@ def ejecutar(ruta_conteos, ruta_sistema=None, barrido=None, salida=None,
         ("Claves de sistema", len(sistema)),
         ("Barridos presentes", ", ".join(barridos) if barridos else "-"),
     ]
+    if stock_fecha:
+        meta.append((
+            "Stock a fecha",
+            "{} filas con dbo.fn_stock_articulo (stock al inicio del dia del conteo)".format(
+                n_stock) if n_stock else "no calculado (sin conexion o sin fecha de conteo)"))
 
     if Workbook is not None:
         escribir_excel(resultados, tabla, ruta_salida, meta,
@@ -1420,6 +1633,9 @@ def main():
     parser.add_argument("--barrido", default=None,
                         help="Filtrar por nombre de barrido")
     parser.add_argument("--sp", default=None, help="Nombre del SP (default: QINVENTARIO_MINIMO)")
+    parser.add_argument("--sin-stock-fecha", action="store_true",
+                        help="No calcular las columnas de stock a fecha del conteo "
+                             "(dbo.fn_stock_articulo)")
     parser.add_argument("--server", default=None, help="Servidor SQL (ej: MI_SERVIDOR\\SQLEXPRESS)")
     parser.add_argument("--database", default=None, help="Nombre de la base de datos")
     parser.add_argument("--driver", default=None, help="Driver ODBC")
@@ -1437,6 +1653,7 @@ def main():
         barrido=args.barrido,
         salida=args.salida,
         config=construir_config(args),
+        stock_fecha=not args.sin_stock_fecha,
         log=print,
     )
 

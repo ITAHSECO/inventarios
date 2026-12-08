@@ -127,6 +127,37 @@ python utiles\diferencias.py conteos.csv -o C:\reportes\diferencias.xlsx
 > Verificado en datos reales: de las claves capturadas en `CAJA`, 84 coinciden con
 > `Conteo Base` y solo 7 con `Conteo`. Comparar `Conteo` habría dado ~643 diferencias falsas.
 
+### Stock a la fecha del conteo (`dbo.fn_stock_articulo`)
+
+Además de la comparación contra la existencia **actual**, el reporte recalcula el
+stock **al inicio del día en que se contó**, porque el inventario se hizo sin
+inmovilizar artículos: lo que el sistema tiene hoy puede no ser lo que había el
+día del conteo.
+
+| Columna | Significado |
+|---|---|
+| `Fecha conteo` | Fecha (AAAA-MM-DD) de la captura; es el corte usado |
+| `Stock a fecha` | Stock del sistema al **inicio** de ese día, fila por serie (reconstrucción hacia atrás desde el stock actual) |
+| `Dif a fecha` | `Conteo Base` − `Stock a fecha`: la diferencia **al momento del conteo** |
+| `Mov. posterior` | Unidades que el sistema movió **después** del conteo (positivo = entraron, negativo = salieron) |
+
+Se usa `dbo.fn_stock_articulo` de SQL Server (ver `utiles/fn_stock_articulo.sql`).
+Cuando la clave no está en el sistema, `Stock a fecha` es el **total del artículo
+en ese almacén** (se anota en `Observacion`). Filas `SIN_CONTEO` y sin almacén
+quedan con estas columnas vacías.
+
+Notas automáticas en `Observacion`:
+
+* *Sin diferencia a la fecha del conteo: el movimiento posterior explica la
+  diferencia* — el reporte actual dice `DIFERENCIA`, pero el día del conteo
+  cuadraba.
+* *A la fecha del conteo la diferencia era N* — el reporte actual dice `IGUAL`,
+  pero el día del conteo había diferencia (p. ej. se movió después).
+* *El sistema cambio N unidades despues del conteo* — hubo movimiento posterior.
+
+Si no hay conexión a SQL Server, si la función no existe, o con
+`--sin-stock-fecha`, estas columnas quedan vacías y el reporte se genera igual.
+
 ## 5. Categorías del reporte
 
 | Estado | Significado |
