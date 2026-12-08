@@ -283,6 +283,8 @@ El backend usa **dos clientes** Supabase por request:
 | GET | `/inventariadores` | Listar inventariadores activos (para asignar) | superadmin, admin |
 
 **Nota borrado de barridos:** `DELETE /barridos/:id` (solo superadmin) elimina el barrido. Sus conteos de captura se borran en cascada vía FK `ON DELETE CASCADE` (script `auto_009`); sus asignaciones de usuarios (`barrido_usuarios`) ya eran `ON DELETE CASCADE`. Los conteos "legacy" sin `barrido_id` (solo guardan el nombre del barrido) se eliminan explícitamente por coincidencia de nombre en el servicio.
+
+**Nota renombrar barrido:** `PUT /barridos/:id` **propaga** el nuevo nombre a `planillasinventario` y `captura_inventario_conteos`; la búsqueda de planillas usa `barrido_id` (con fallback al nombre) y `POST /conteos/bulk` guarda `barrido_id`, así que un cambio de nombre ya no rompe el cruce planilla↔conteo.
 | Método | Ruta | Descripción | Roles |
 |--------|------|-------------|-------|
 | GET | `/mis-conteos` | Conteos del inventariador | inventariador |
@@ -295,6 +297,12 @@ El backend usa **dos clientes** Supabase por request:
 | DELETE | `/:id` | Eliminar conteo | admin, superadmin |
 | POST | `/:id/solicitar-eliminacion` | Solicitar eliminación de un conteo (queda pendiente de revisión por admin) | inventariador, admin, superadmin |
 | GET | `/export` | Exportar capturas de un barrido a CSV (`?barrido_id=` o `?barrido=`). Almacén y Estado traen la descripción de la maestra. Inventariador trae el nombre, no el ID. | Autenticado |
+
+**NOTA reglas del export CSV (`GET /conteos/export`):**
+- Solo exporta conteos con **`estado_conteo = 'activo'`** (los `desactivado` o eliminados no aparecen).
+- Si existe **cualquier solicitud de eliminación pendiente** (`solicita_eliminacion = true`) el endpoint responde **409 Conflict** y no exporta nada: primero hay que revisarlas (eliminar / desactivar / rechazar).
+- Se pagina por lotes para superar el `max-rows` (1000) de Supabase REST; columnas en español, incluidas **Unidades x Presentacion** y **Conteo Base** (`conteo` y `unidades_por_presentacion` son enteros).
+- Las filas salen con `Almacen`/`Estado` de la maestra (descripción), `Inventariador` como nombre completo.
 
 **NOTA crear conteo:** El campo `planilla_id` fue eliminado (script `auto_006`, ya aplicado en prod). Se envía `barrido` (nombre del barrido), `barrido_id` (FK al barrido), y `codigo` (código del artículo). El backend valida que la combinación barrido+codigo exista en planillasinventario. Se aceptan además `almacen`, `marca` y `estado` (opcionales).
 
@@ -357,6 +365,8 @@ RATE_LIMIT_AUTH_MAX=20
 
 **SLACK_WEBHOOK_URL:** Webhook de Slack para notificaciones (ej. solicitudes de eliminación de conteos pendientes de revisión por admin). **No commitear este valor.** Se configura en Render y en `.env` local.
 
+**NOTA rate limiting (2026-12-02):** el límite global se cuenta **por usuario JWT** (payload `sub`, sin verificar firma) y, si no hay token, por IP: en Render todas las requests comparten la IP del proxy (`app.set('trust proxy', 1)`) y antes **toda la app** compartía un único cupo de 100/15 min → "Demasiadas solicitudes" colectivas. El límite de login/auth se mantiene **por IP** (fuerza bruta). Valores: `RATE_LIMIT_MAX_REQUESTS` (default **1000** si no está definida) y `RATE_LIMIT_AUTH_MAX` (20), ventana `RATE_LIMIT_WINDOW_MS`.
+
 ### URLs de Despliegue
 - **API**: `https://inventarios-d4uj.onrender.com`
 - **Swagger UI**: `https://inventarios-d4uj.onrender.com/docs`
@@ -405,11 +415,23 @@ inventarios/
 │   │   └── utils/                # constants.js (API_BASE), csv.js (parseCSV)
 │   ├── public/assets/            # Logo personalizable (logo.png)
 │   └── dist/                     # Build output (deploy a GitHub Pages)
+├── docs/                         # Documentación de usuario
+│   └── guia-capturista.md        # Guía práctica para registrar conteos en campo
 ├── postman/                      # Colecciones Postman para testing
 │   └── Inventarios_API.postman_collection.json
-└── utiles/                       # Utilidades de soporte
-    ├── keep_alive.py             # Script para mantener Render activo
+└── utiles/                       # Utilidades de soporte (post-proceso SQL Server)
+    ├── diferencias.py            # Reporte Excel: conteos CSV vs sistema (ver sección 15)
+    ├── app_inventario.py         # App unificada con pestañas (diferencias + exportar planilla)
+    ├── InventarioApp.spec        # Spec de PyInstaller → dist/InventarioApp.exe
+    ├── dist/                     # Ejecutable generado (gitignore, NUNCA se commitea)
     ├── exportar_planilla.py      # Exporta inventario SQL Server 2014 → CSV para carga masiva
+    ├── fn_stock_articulo.sql     # Función dbo.fn_stock_articulo (creada en RSFACCAR)
+    ├── mejoras_qinventario_minimo.sql  # Mejoras propuestas al SP, SIN APLICAR
+    ├── LEEME_diferencias.md      # Documentación del reporte de diferencias
+    ├── conteos.csv               # CSV exportado de la app (entrada del reporte)
+    ├── reporte_diferencias.xlsx  # Reporte generado
+    ├── .env                      # Credenciales SQL Server LAN (gitignore)
+    ├── keep_alive.py             # Script para mantener Render activo
     └── requirements.txt
 ```
 
@@ -457,6 +479,13 @@ inventarios/
 - El frontend debe respetar los roles: solo mostrar botones/acciones según el rol del usuario
 - Los inventariadores solo ven sus propios conteos
 - La edición de supervisor requiere PIN (header `X-Supervisor-Pin`)
+
+### Reportes (front `#/reportes`, `pages/reportes/reporte-detallado.js`)
+- Secciones en **acordeón** (`<details class="accordion-section">`): barrido, inventariadores/solicitudes y gráficos; al abrir una, se redibujan las tablas y gráficos.
+- Tablas con **DataTables v3 vanilla** (`import DataTable from 'datables.net'`), **sin jQuery**; si DataTables falla, queda la tabla HTML simple visible.
+- Gráficos con **ECharts** importado **vía npm**; cada uno tiene botón para descargarlo en **PNG**.
+- Botón **"Descargar reportes"**: baja todo junto (CSV de cada tabla + PNG de cada gráfico). Si existen solicitudes de eliminación pendientes, se bloquea con el mismo aviso que el export CSV.
+- **Sin CDN**: todas las librerías se instalan con npm.
 
 ### Offline Sync (Capturas de Campo)
 - Las capturas pueden crearse en modo offline usando `POST /api/conteos/bulk`
@@ -582,7 +611,7 @@ Los scripts con prefijo **`auto_`** en su nombre fueron creados y ejecutados **a
 | `auto_014_solicitud_eliminacion_conteo.sql` | ✅ Aplicado | Agrega columna `solicita_eliminacion` (BOOLEAN, default false) a `captura_inventario_conteos`. Permite al inventariador solicitar eliminación de un conteo; queda pendiente de revisión por admin. |
 | `auto_015_fix_conteos_updated_at_trigger.sql` | ✅ Aplicado | Corrige trigger `trg_conteos_actualizar_fecha` en `captura_inventario_conteos`. Crea función `fn_actualizar_updated_at()` que usa `NEW.updated_at` (columna existente) en lugar de `NEW.fecha_modificacion` (no existe en esta tabla). |
 | `auto_016_estado_eliminacion_conteos.sql` | ⚠️ Aplicado (con conflicto) | Intentó agregar columna `estado` (VARCHAR(20), DEFAULT 'activo') a `captura_inventario_conteos`, pero **esa columna ya existía desde `auto_010`** y guarda el **estado del artículo** (códigos 1/2/3 de la maestra ESTADO). El `ADD COLUMN IF NOT EXISTS` no agregó nada (solo cambió el COMMENT), por lo que los filtros `.eq('estado','activo')` devolvían 0 filas → **export CSV y reportes vacíos**. Corregido por `auto_017`. |
-| `auto_017_estado_conteo_conteos.sql` | ⏳ **Pendiente de aplicar** | 1) Crea la columna **`estado_conteo`** (VARCHAR(20), DEFAULT 'activo') para el ciclo de vida del conteo, separándola de `estado` (artículo) y la deja en `'activo'`. 2) Enlaza `planillasinventario.barrido_id` (hoy NULL en las 11 709 filas) con `barridos.id` por nombre, y hace lo mismo con los conteos legacy sin `barrido_id`. Tras aplicarlo, el export CSV y los reportes vuelven a tener datos y la captura queda a prueba de renombres de barrido. |
+| `auto_017_estado_conteo_conteos.sql` | ✅ Aplicado (verificado 2026-12-08) | 1) Crea la columna **`estado_conteo`** (VARCHAR(20), DEFAULT 'activo') para el ciclo de vida del conteo, separándola de `estado` (artículo) y la deja en `'activo'`. 2) Enlaza `planillasinventario.barrido_id` (hoy NULL en las 11 709 filas) con `barridos.id` por nombre, y hace lo mismo con los conteos legacy sin `barrido_id`. **Verificado por REST:** la columna `estado_conteo` existe y hay **0** planillas y **0** conteos con `barrido_id` NULL → export CSV y reportes con datos, y la captura queda a prueba de renombres de barrido. |
 
 **Convención:** toda acción sobre la base de datos (aunque se ejecute directamente por consola) debe dejar su script `auto_*` correspondiente en `back/migrations/`.
 
@@ -597,3 +626,56 @@ Verificado y corregido directamente contra la BD:
 - ✅ `planilla_id` **eliminada** de `captura_inventario_conteos`
 - ✅ Trigger `trg_conteos_validar_serie_lote` redefinido: valida `maneja_serie_lote` por **`barrido + codigo`** (antes usaba `NEW.planilla_id`, que el backend ya no enviaba → validación anulada). También normaliza `almacen` y `marca`.
 - ✅ Vista `vw_resumen_diferencias_inventario` recreada con `JOIN ... ON p.barrido = c.barrido AND p.codigo = c.codigo` (versión 004) + columnas `almacen`/`marca`
+
+---
+
+## 15. POST-PROCESO DE INVENTARIO: SQL SERVER + REPORTE EXCEL (`utiles/`)
+
+### 15.1 Fuentes de verdad y reglas de acceso a SQL Server
+
+- **`EXEC QINVENTARIO_MINIMO`** en la base **RSFACCAR** (SQL Server 2014, `192.168.1.251,1433`; credenciales en `utiles/.env`, gitignore) es la **única fuente de verdad** de existencias. La tabla `planillasinventario` de Supabase está **triplicada/desactualizada** y NO se usa para conciliar.
+- El SP devuelve `CODIGO, SERIE_LOTE, ALMACEN, EXISTENCIA`; `EXISTENCIA` es `DECIMAL(18,3)` → `'19.000'` significa **19** (punto = separador decimal siempre que no haya coma).
+- **Diagnósticos SQL Server: SOLO LECTURA** (`SELECT` / `EXEC` de SPs de consulta). Cualquier `CREATE`/`ALTER`/escritura exige **visto bueno explícito del usuario**; si se aplica, se deja el script correspondiente.
+
+### 15.2 `dbo.fn_stock_articulo` (stock a una fecha)
+
+- **Creada y verificada en RSFACCAR** (script `utiles/fn_stock_articulo.sql`, commit `2a9821d`): SQL_TABLE_VALUED_FUNCTION que devuelve `stock_base`, `mov_posterior` y `stock_fecha`.
+- **Semántica:** fecha de corte al **INICIO del día**, reconstrucción **hacia atrás** desde el stock actual; por almacén y **fila por serie**. Base en `SERI` si `AR_CFLOTE/AR_CFSERIE='S'`, si no `STOC`, con fallback; movimientos sin serie unificados en `'-'`.
+- Parámetros posicionales: `codigo, almacen, serie/lote, fecha`. `@fecha NULL` ⇒ usa `'99991231'`.
+- Restricciones SQL Server 2014: **sin `SET NOCOUNT ON`** dentro de funciones, sin `STRING_AGG`, y `CREATE FUNCTION` debe ser la primera sentencia del batch.
+- Consulta masiva desde Python: tabla temporal `#stockq` + `CROSS APPLY dbo.fn_stock_articulo(...)` + `SUM` por `id`.
+
+### 15.3 Reporte de diferencias: `utiles/diferencias.py`
+
+- **Entrada:** el CSV exportado de la app (`utiles/conteos.csv`).
+- **Pipeline:** `QINVENTARIO_MINIMO` → agrupa conteos → cruce por **`Codigo + Serie/Lote + Almacen`** → `dbo.fn_stock_articulo` por cada clave con fecha → hojas Excel.
+- **La diferencia es SIEMPRE `Conteo Base − Stock a fecha`** (stock al inicio del día de la captura). La `EXISTENCIA` actual **no entra en ningún cálculo** y solo se muestra en la hoja `SIN_CONTEO` (artículos con stock pendiente de regularizar).
+- **Estados:** `IGUAL`, `DIFERENCIA`, `REVISAR_DUPLICADO`, `SIN_SISTEMA`, `SIN_CONTEO`, `SIN_ALMACEN`.
+- **Hojas:** `RESUMEN`, `TOTALES`, `POR_CODIGO`, `DIFERENCIAS`, `SIN_SISTEMA`, `SIN_CONTEO`, `TODO`, `SIN_SISTEMA_SIN_ALMACEN`.
+  - `TOTALES`: tabla **por serie/lote** primero — columnas A/B = `Codigo`, `Descripcion` — y **sin filas de serie `-`**; la tabla **por almacén** se escribe desde la columna C (alineada).
+  - `POR_CODIGO`: **solo artículos con `Conteo Base`**; `Diferencia` = suma de la diferencia de cada fila **al día de su propia captura**.
+  - `TODO`: **solo filas con `Conteo Base`** (los `SIN_CONTEO` se quedan en su hoja).
+  - `SIN_SISTEMA_SIN_ALMACEN`: re-chequeo por `Codigo + Serie` **ignorando el almacén**, con `Stock a fecha`, `Mov. posterior` y `Diferencia` en los almacenes donde el sistema sí lo tiene.
+  - Sin columna `Existencia` en el resto de hojas.
+- Notas automáticas en `Observacion`: movimiento posterior (explica/ cierra la diferencia), "Stock a fecha = total del artículo en el almacén" (clave inexistente), "Clave del sistema compartida con otro conteo".
+- **Uso:** `python utiles/diferencias.py utiles/conteos.csv -o utiles/reporte_diferencias.xlsx` (flag `--sin-stock-fecha` para saltear el recálculo; sin conexión el reporte se genera igual, con la diferencia contra la existencia actual).
+- Documentación completa de columnas/hojas: **`utiles/LEEME_diferencias.md`**.
+
+### 15.4 App de escritorio unificada
+
+- `utiles/app_inventario.py`: ventana `tkinter` con `ttk.Notebook` (pestañas **Diferencias** y **Exportar planilla**). Sin `contenedor` crea su propia ventana; con `contenedor` se monta en una pestaña (la usa `diferencias.modo_gui`).
+- **Ejecutable:** `pyinstaller --noconfirm InventarioApp.spec` desde `utiles/` → `utiles/dist/InventarioApp.exe` (~30,5 MB, sin consola). Está en `.gitignore`: **nunca se commitea**.
+- Tras cambiar `diferencias.py` hay que **recompilar**; si PyInstaller responde con la caché y no reescribe el archivo, **borrar `dist/InventarioApp.exe`** para forzar la reconstrucción.
+
+### 15.5 Mejoras propuestas — NO aplicadas
+
+- `utiles/mejoras_qinventario_minimo.sql`: mejoras al SP `QINVENTARIO_MINIMO`, **entregadas pero sin aplicar** (esperan visto bueno).
+
+### 15.6 Archivos de usuario (no editar a mano)
+
+- `utiles/conteos.csv` (entrada) y `utiles/reporte_diferencias.xlsx` (salida) son del usuario: solo se regeneran cuando él lo pide.
+
+### 15.7 Repositorio
+
+- Remoto privado: `https://github.com/ITAHSECO/inventarios.git`, rama `main`.
+- Push con `GIT_TERMINAL_PROMPT=0` y `GCM_INTERACTIVE=never` (sin prompt de credenciales).
