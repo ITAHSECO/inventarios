@@ -107,9 +107,8 @@ CAMPOS = [
     ("conteo", "Conteo"),
     ("base", "Conteo Base"),
     ("existencia", "Existencia"),
-    ("diferencia", "Diferencia"),
     ("stock_fecha", "Stock a fecha"),
-    ("dif_fecha", "Dif a fecha"),
+    ("diferencia", "Diferencia"),
     ("mov_post", "Mov. posterior"),
     ("fecha", "Fecha conteo"),
     ("estado", "Estado"),
@@ -619,7 +618,6 @@ def cruzar(grupos_conteo, sistema, idx_codigo_serie=None):
             "existencia": num_bonito(existencia) if existencia is not None else "",
             "diferencia": num_bonito(diferencia) if diferencia is not None else "",
             "stock_fecha": "",
-            "dif_fecha": "",
             "mov_post": "",
             "fecha": grupo.get("fecha", ""),
             "estado": estado,
@@ -634,6 +632,10 @@ def cruzar(grupos_conteo, sistema, idx_codigo_serie=None):
             # Serie tal como la tiene el sistema (para llamar a
             # dbo.fn_stock_articulo); None = la clave no esta en el sistema.
             "_serie_raw": reg["serie_raw"] if reg is not None else None,
+            # Diferencia y estado CONTRA LA EXISTENCIA ACTUAL, para poder
+            # explicar en el reporte que cambio entre el conteo y hoy.
+            "_dif_hoy": diferencia if isinstance(diferencia, (int, float)) else None,
+            "_estado_hoy": estado,
             "_delta_abs": abs(diferencia) if diferencia is not None else 0.0,
         })
 
@@ -655,7 +657,6 @@ def cruzar(grupos_conteo, sistema, idx_codigo_serie=None):
             "existencia": num_bonito(reg["existencia"]),
             "diferencia": "",
             "stock_fecha": "",
-            "dif_fecha": "",
             "mov_post": "",
             "fecha": "",
             "estado": "SIN_CONTEO",
@@ -665,6 +666,8 @@ def cruzar(grupos_conteo, sistema, idx_codigo_serie=None):
             "filas": 0,
             "_sistema_clave": k,
             "_serie_raw": reg["serie_raw"],
+            "_dif_hoy": None,
+            "_estado_hoy": "SIN_CONTEO",
             "_delta_abs": 0.0,
         })
 
@@ -708,15 +711,26 @@ COLUMNAS_TOTALES = [
     ("sin_conteo", "Sin conteo"),
 ]
 
+# La tabla por serie/lote agrega Codigo y Descripcion al final (mismas
+# columnas A..H, asi las dos tablas comparten el ancho de columna).
+COLUMNAS_TOTALES_SERIE = COLUMNAS_TOTALES + [
+    ("codigo", "Codigo"),
+    ("descripcion", "Descripcion"),
+]
 
-def armar_totales(resultados, campo):
+
+def armar_totales(resultados, campo, excluir=None, con_articulo=False):
     """
     Totales agrupados por `campo` ('almacen' o 'serie').
 
-    'Conteo Base' suma solo lo capturado, 'Existencia' solo lo que cruzo con el
-    sistema y 'Diferencia' solo las filas que tienen los dos numeros, por eso
+    'Conteo Base' suma solo lo capturado, 'Existencia' es el stock ACTUAL
+    (dato, no entra en la diferencia) y 'Diferencia' es la suma de las
+    diferencias de cada fila, calculadas contra el Stock a fecha; por eso
     tambien se devuelve 'Filas con ambos' para saber sobre cuantas filas se
-    calculo la diferencia.
+    calculo.
+
+    `excluir` descarta un grupo (p. ej. '-' en serie/lote, que es un conteo
+    sin serie).  `con_articulo` agrega Codigo y Descripcion de cada grupo.
 
     Si dos conteos cruzaron la misma clave del sistema (p. ej. un conteo con
     almacen vacio cruzado por Codigo + Serie), su existencia se cuenta una
@@ -726,12 +740,22 @@ def armar_totales(resultados, campo):
     claves_vistas = set()
     for r in resultados:
         g = r.get(campo) or "(vacio)"
+        if excluir is not None and g == excluir:
+            continue
         t = grupos.get(g)
         if t is None:
             t = {"grupo": g, "filas": 0, "base": 0.0, "existencia": 0.0,
                  "diferencia": 0.0, "ambos": 0, "sin_sistema": 0, "sin_conteo": 0}
+            if con_articulo:
+                t["_codigos"] = set()
+                t["_descripciones"] = set()
             grupos[g] = t
         t["filas"] += 1
+        if con_articulo:
+            if r.get("codigo"):
+                t["_codigos"].add(str(r["codigo"]))
+            if r.get("descripcion"):
+                t["_descripciones"].add(str(r["descripcion"]))
         if isinstance(r.get("base"), (int, float)):
             t["base"] += r["base"]
         if isinstance(r.get("existencia"), (int, float)):
@@ -748,12 +772,32 @@ def armar_totales(resultados, campo):
         elif r["estado"] == "SIN_CONTEO":
             t["sin_conteo"] += 1
 
-    filas = sorted(grupos.values(), key=lambda t: (-abs(t["diferencia"]), t["grupo"]))
+    if con_articulo:
+        for t in grupos.values():
+            codigos = sorted(t.pop("_codigos"))
+            descripciones = sorted(t.pop("_descripciones"))
+            t["codigo"] = ", ".join(codigos[:3]) + (
+                " (+{})".format(len(codigos) - 3) if len(codigos) > 3 else "")
+            t["descripcion"] = " / ".join(descripciones[:2]) + (
+                " (+{})".format(len(descripciones) - 2) if len(descripciones) > 2 else "")
+            if not t["codigo"]:
+                t["codigo"] = ""
+            if not t["descripcion"]:
+                t["descripcion"] = ""
 
-    total = {"grupo": "TOTAL", "filas": 0, "base": 0.0, "existencia": 0.0,
-             "diferencia": 0.0, "ambos": 0, "sin_sistema": 0, "sin_conteo": 0}
+    filas = sorted(grupos.values(),
+                   key=lambda t: (-abs(t["diferencia"]), t["grupo"]))
+
+    columnas = ("filas", "base", "existencia", "diferencia", "ambos",
+                "sin_sistema", "sin_conteo")
+    total = {"grupo": "TOTAL"}
+    for c in columnas:
+        total[c] = 0
+    if con_articulo:
+        total["codigo"] = ""
+        total["descripcion"] = ""
     for t in filas:
-        for c in ("filas", "base", "existencia", "diferencia", "ambos", "sin_sistema", "sin_conteo"):
+        for c in columnas:
             total[c] += t[c]
     filas.append(total)
     for t in filas:
@@ -779,12 +823,14 @@ def armar_totales_codigo(resultados):
     """
     Gran total por codigo de producto (todos los almacenes y series).
 
-    'Conteo Base' suma todo lo capturado para el codigo; 'Existencia' suma lo
-    que tiene el sistema (QINVENTARIO_MINIMO) para ese mismo codigo, contando
-    cada clave del sistema una sola vez aunque dos conteos la hayan cruzado;
-    'Diferencia' es Conteo Base - Existencia e incluye lo que solo existe de
-    un lado (sin sistema / sin conteo), por eso sirve para contrastar el total
-    capturado contra el total del sistema.
+    Solo se listan los articulos CON conteo base (los que no se contaron no
+    aportan a la diferencia).  'Conteo Base' suma todo lo capturado para el
+    codigo y 'Diferencia' suma la diferencia de CADA FILA al dia de su propia
+    captura (Conteo Base - Stock a fecha); 'Filas con ambos' indica sobre
+    cuantas filas se calculo (las que no tienen stock a fecha quedan fuera).
+
+    'Existencia' es solo el stock actual del sistema (dato informativo, no
+    entra en la diferencia).
     """
     grupos = {}
     claves_vistas = set()
@@ -793,7 +839,8 @@ def armar_totales_codigo(resultados):
         g = grupos.get(cod)
         if g is None:
             g = {"grupo": cod, "descripcion": "", "filas": 0, "base": 0.0,
-                 "existencia": 0.0, "ambos": 0, "sin_sistema": 0, "sin_conteo": 0}
+                 "existencia": 0.0, "diferencia": 0.0, "ambos": 0,
+                 "sin_sistema": 0, "sin_conteo": 0}
             grupos[cod] = g
         g["filas"] += 1
         if not g["descripcion"] and r.get("descripcion"):
@@ -806,18 +853,21 @@ def armar_totales_codigo(resultados):
                 g["existencia"] += r["existencia"]
             if sk:
                 claves_vistas.add(sk)
-        if (isinstance(r.get("base"), (int, float))
-                and isinstance(r.get("existencia"), (int, float))):
+        if isinstance(r.get("diferencia"), (int, float)):
+            g["diferencia"] += r["diferencia"]
             g["ambos"] += 1
         if r["estado"] == "SIN_SISTEMA":
             g["sin_sistema"] += 1
         elif r["estado"] == "SIN_CONTEO":
             g["sin_conteo"] += 1
 
-    filas = list(grupos.values())
+    # Solo articulos con conteo base; si ninguna fila tuvo stock a fecha la
+    # diferencia queda vacia (no un cero enganoso).
+    filas = [t for t in grupos.values() if t["base"] > 0]
     for t in filas:
-        t["diferencia"] = t["base"] - t["existencia"]
-    filas.sort(key=lambda t: (-abs(t["diferencia"]), t["grupo"]))
+        if t["ambos"] == 0:
+            t["diferencia"] = None
+    filas.sort(key=lambda t: (-abs(t["diferencia"] or 0.0), t["grupo"]))
 
     total = {"grupo": "TOTAL", "descripcion": "", "filas": 0, "base": 0.0,
              "existencia": 0.0, "diferencia": 0.0, "ambos": 0,
@@ -825,10 +875,13 @@ def armar_totales_codigo(resultados):
     for t in filas:
         for c in ("filas", "base", "existencia", "diferencia", "ambos",
                   "sin_sistema", "sin_conteo"):
-            total[c] += t[c]
+            total[c] += t[c] or 0
+    total["diferencia"] = None if total["ambos"] == 0 else total["diferencia"]
     filas.append(total)
     for t in filas:
         for c in ("base", "existencia", "diferencia"):
+            if t[c] is None:
+                continue
             t[c] = num_bonito(t[c])
     return filas
 
@@ -872,12 +925,15 @@ def revisar_sin_almacen(resultados, sistema, idx_codigo_serie):
             "presentacion": r["presentacion"],
             "conteo": r["conteo"],
             "base": r["base"],
+            "fecha": r.get("fecha", ""),
             "existe": existe,
             "almacenes_sistema": ", ".join(almacenes),
             "existencia": num_bonito(existencia) if candidatos else "",
+            "stock_fecha": "",
             "diferencia": num_bonito(diferencia) if diferencia is not None else "",
             "observacion": observacion,
             "_existe": existe == "Si",
+            "_candidatos": list(candidatos),
             "_delta_abs": delta_abs,
         })
 
@@ -893,9 +949,11 @@ COLUMNAS_SIN_ALM = [
     ("presentacion", "Presentacion"),
     ("conteo", "Conteo"),
     ("base", "Conteo Base"),
+    ("fecha", "Fecha conteo"),
     ("existe", "Existe en sistema"),
     ("almacenes_sistema", "Almacen(es) del sistema"),
     ("existencia", "Existencia sistema"),
+    ("stock_fecha", "Stock a fecha"),
     ("diferencia", "Diferencia"),
     ("observacion", "Observacion"),
 ]
@@ -904,81 +962,42 @@ COLUMNAS_SIN_ALM = [
 # ---------------------------------------------------------------------------
 # Stock a la fecha del conteo (dbo.fn_stock_articulo en SQL Server)
 # ---------------------------------------------------------------------------
-def consultar_stock_fecha(config, resultados, log=print):
+def _mapa_almacenes(config):
     """
-    Rellena 'stock_fecha', 'dif_fecha' y 'mov_post' de cada fila que tiene
-    fecha de conteo, usando la funcion dbo.fn_stock_articulo de SQL Server:
-
-      stock_fecha = stock al INICIO del dia del conteo (reconstruccion
-                    hacia atras desde el stock actual)
-      dif_fecha   = Conteo Base - stock_fecha   (la diferencia recalada)
-      mov_post    = movimientos del sistema entre el conteo y hoy
-
-    Solo consulta filas con fecha; SIN_CONTEO no tiene fecha y se queda
-    vacio.  Si no hay conexion o la funcion no existe, deja las columnas
-    vacias y no corta el reporte.  Devuelve las filas calculadas.
+    Mapa descripcion/codigo de almacen -> codigo: la funcion espera el codigo
+    char(4) y el reporte trae la descripcion.  Si falla la consulta se usa la
+    maestra local ALMACENES.
     """
-    if pyodbc is None:
-        log("Sin pyodbc: se omiten las columnas de stock a fecha.")
-        return 0
-    if not config.get("SQL_SERVER") or not config.get("SQL_DATABASE"):
-        log("Sin conexion a SQL Server: se omiten las columnas de stock a fecha.")
-        return 0
-
-    pendientes = [r for r in resultados if r.get("fecha")]
-    if not pendientes:
-        return 0
-
     conn = None
     try:
         conn = _conexion(config)
         cursor = conn.cursor()
+        cursor.execute("SELECT A1_CALMA, A1_CDESCRI FROM AL0007ALMA")
+        mapa = {}
+        for cod, desc in cursor.fetchall():
+            cod = str(cod).strip()
+            mapa[norm_almacen(cod)] = cod
+            mapa[norm_almacen(desc)] = cod
+        return mapa
+    except Exception:           # noqa: BLE001 - fallback a la maestra local
+        return {norm_almacen(d): c for c, d in ALMACENES.items()}
+    finally:
+        if conn is not None:
+            conn.close()
 
-        # Mapa descripcion/codigo de almacen -> codigo (la funcion espera el
-        # codigo char(4); el reporte trae la descripcion).
-        try:
-            cursor.execute("SELECT A1_CALMA, A1_CDESCRI FROM AL0007ALMA")
-            mapa_alm = {}
-            for cod, desc in cursor.fetchall():
-                cod = str(cod).strip()
-                mapa_alm[norm_almacen(cod)] = cod
-                mapa_alm[norm_almacen(desc)] = cod
-        except pyodbc.Error:
-            mapa_alm = {norm_almacen(d): c for c, d in ALMACENES.items()}
 
-        # Una solicitud por (codigo, almacen, serie, fecha): varias filas del
-        # reporte pueden compartir la misma consulta.
-        ids = {}
-        filas = []              # (id, resultado)
-        sin_almacen = 0
-        for r in pendientes:
-            fecha = fecha_a_aammdd(r.get("fecha", ""))
-            if not fecha:
-                continue
-            cod_alm = mapa_alm.get(norm_almacen(r.get("almacen", "")))
-            if not cod_alm:
-                sin_almacen += 1
-                continue
-            # Serie: se pasa la que tiene el SISTEMA (SR_CSERIE es char(18);
-            # el CSV trae series libres de hasta 97 chars que nunca cruzarian).
-            # Si la clave no esta en el sistema se consulta NULL = TOTAL del
-            # articulo en el almacen, para ver si el sistema tenia stock.
-            serie_raw = r.get("_serie_raw")
-            if serie_raw is None:
-                serie = ""
-            else:
-                serie = ("" if norm_serie(serie_raw) == "-"
-                         else str(serie_raw).strip())[:50]
-            solicitud = (norm_texto(r.get("codigo")), cod_alm, serie, fecha)
-            if solicitud not in ids:
-                ids[solicitud] = len(ids) + 1
-            filas.append((ids[solicitud], r))
+def _consultar_stock(config, ids, log=print):
+    """
+    Corre dbo.fn_stock_articulo para cada solicitud y devuelve
+    {id: (stock_base, mov_posterior, stock_fecha)}; None si falla.
 
-        if not filas:
-            log("Stock a fecha: nada que calcular"
-                " ({} filas con almacen sin mapear).".format(sin_almacen))
-            return 0
-
+    ids: {(codigo, almacen, serie, fecha): id}  (varias filas del reporte
+    pueden compartir la misma consulta).
+    """
+    conn = None
+    try:
+        conn = _conexion(config)
+        cursor = conn.cursor()
         cursor.execute(
             "CREATE TABLE #stockq (id INT PRIMARY KEY, cod VARCHAR(30), "
             "alm CHAR(4), serie VARCHAR(50), fecha CHAR(8))")
@@ -1001,14 +1020,91 @@ def consultar_stock_fecha(config, resultados, log=print):
                 GROUP BY q2.id
             ) t ON t.id = q.id
         """)
-        por_id = {f[0]: (float(f[1]), float(f[2]), float(f[3]))
-                  for f in cursor.fetchall()}
+        return {f[0]: (float(f[1]), float(f[2]), float(f[3]))
+                for f in cursor.fetchall()}
     except Exception as e:      # noqa: BLE001 - el reporte no debe cortarse
         log("No se pudo calcular el stock a fecha: {}".format(e))
-        return 0
+        return None
     finally:
         if conn is not None:
             conn.close()
+
+
+def _serie_para_consulta(valor):
+    """
+    Serie lista para la funcion: la que tiene el SISTEMA (SR_CSERIE es
+    char(18); el CSV trae series libres de hasta 97 chars que nunca
+    cruzarian).  Vacio = TOTAL del articulo en el almacen.
+    """
+    if valor is None:
+        return ""
+    if norm_serie(valor) == "-":
+        return ""
+    return str(valor).strip()[:50]
+
+
+def consultar_stock_fecha(config, resultados, log=print):
+    """
+    Recalcula la diferencia contra el stock al INICIO del dia del conteo,
+    usando la funcion dbo.fn_stock_articulo de SQL Server:
+
+      stock_fecha = stock al inicio del dia del conteo (reconstruccion
+                    hacia atras desde el stock actual)
+      diferencia  = Conteo Base - stock_fecha  (ESTA es la diferencia que
+                    usa el reporte; la existencia actual queda como dato)
+      mov_post    = movimientos del sistema entre el conteo y hoy
+
+    Ademas reordena el estado (IGUAL / DIFERENCIA) segun esa diferencia.
+    Solo consulta filas con fecha; SIN_CONTEO no tiene fecha y SIN_SISTEMA
+    no se compara (su 'stock_fecha' es el total del articulo en el almacen).
+
+    Si no hay conexion o la funcion no existe, deja las columnas vacias y
+    la diferencia sigue contra la existencia actual (no corta el reporte).
+
+    Devuelve (filas_calculadas, filas_sin_stock).
+    """
+    if pyodbc is None:
+        log("Sin pyodbc: se omiten las columnas de stock a fecha.")
+        return 0, 0
+    if not config.get("SQL_SERVER") or not config.get("SQL_DATABASE"):
+        log("Sin conexion a SQL Server: se omiten las columnas de stock a fecha.")
+        return 0, 0
+
+    pendientes = [r for r in resultados if r.get("fecha")]
+    if not pendientes:
+        return 0, 0
+
+    mapa_alm = _mapa_almacenes(config)
+
+    # Una solicitud por (codigo, almacen, serie, fecha): varias filas del
+    # reporte pueden compartir la misma consulta.
+    ids = {}
+    filas = []              # (id, resultado)
+    sin_almacen = 0
+    for r in pendientes:
+        fecha = fecha_a_aammdd(r.get("fecha", ""))
+        if not fecha:
+            continue
+        cod_alm = mapa_alm.get(norm_almacen(r.get("almacen", "")))
+        if not cod_alm:
+            sin_almacen += 1
+            continue
+        # Serie: se pasa la que tiene el sistema; si la clave no esta en el
+        # sistema se consulta vacio = TOTAL del articulo en el almacen.
+        serie = _serie_para_consulta(r.get("_serie_raw"))
+        solicitud = (norm_texto(r.get("codigo")), cod_alm, serie, fecha)
+        if solicitud not in ids:
+            ids[solicitud] = len(ids) + 1
+        filas.append((ids[solicitud], r))
+
+    if not filas:
+        log("Stock a fecha: nada que calcular"
+            " ({} filas con almacen sin mapear).".format(sin_almacen))
+        return 0, sin_almacen
+
+    por_id = _consultar_stock(config, ids, log)
+    if por_id is None:
+        return 0, sin_almacen + len(filas)
 
     rellenas = 0
     for pid, r in filas:
@@ -1016,23 +1112,50 @@ def consultar_stock_fecha(config, resultados, log=print):
             continue
         _base_sis, mov, stock = por_id[pid]
         conteo_base = parse_numero(r.get("base"))
+        estado = r.get("estado")
+        estado_hoy = r.get("_estado_hoy", estado)   # contra la existencia actual
+        dif_hoy = r.get("_dif_hoy")
         r["stock_fecha"] = num_bonito(stock)
         r["mov_post"] = num_bonito(mov)
-        r["dif_fecha"] = num_bonito(conteo_base - stock)
         rellenas += 1
 
         notas = []
-        if (r.get("estado") == "DIFERENCIA"
-                and abs(conteo_base - stock) < 1e-9
-                and abs(mov) > 1e-9):
-            notas.append("Sin diferencia a la fecha del conteo: el movimiento "
-                         "posterior explica la diferencia")
-        elif r.get("estado") == "IGUAL" and abs(conteo_base - stock) >= 1e-9:
-            notas.append("A la fecha del conteo la diferencia era {}".format(
-                num_bonito(conteo_base - stock)))
-        elif abs(mov) > 1e-9:
-            notas.append("El sistema cambio {} unidades despues del conteo".format(
-                num_bonito(mov)))
+        if estado == "SIN_SISTEMA":
+            # La clave no esta en el sistema: 'stock_fecha' es el TOTAL del
+            # articulo en el almacen (no de esta serie), asi que no se compara.
+            # La comparacion real esta en la hoja SIN_SISTEMA_SIN_ALMACEN.
+            nueva = None
+        else:
+            nueva = conteo_base - stock
+            if estado in ("IGUAL", "DIFERENCIA"):
+                if abs(nueva) < 1e-9:
+                    nueva = 0.0
+                    r["estado"] = "IGUAL"
+                else:
+                    r["estado"] = "DIFERENCIA"
+                estado = r["estado"]
+            r["diferencia"] = num_bonito(nueva)
+            r["_delta_abs"] = abs(nueva)
+
+        if nueva is not None and dif_hoy is not None and abs(mov) > 1e-9:
+            if estado == "IGUAL" and estado_hoy == "DIFERENCIA":
+                notas.append(
+                    "Sin diferencia al momento del conteo: el movimiento posterior "
+                    "({} unidades) explica la diferencia de hoy ({})".format(
+                        num_bonito(mov), num_bonito(dif_hoy)))
+            elif estado == "DIFERENCIA" and estado_hoy == "IGUAL":
+                notas.append(
+                    "A la fecha del conteo la diferencia era {}; hoy cuadra: el "
+                    "sistema cambio {} unidades despues del conteo".format(
+                        num_bonito(nueva), num_bonito(mov)))
+            else:
+                notas.append("El sistema cambio {} unidades despues del conteo".format(
+                    num_bonito(mov)))
+        if nueva is None and abs(mov) > 1e-9:
+            # SIN_SISTEMA: no hay diferencia, pero si conviene saber que el
+            # sistema movio unidades del articulo (total) despues del conteo.
+            notas.append("El sistema cambio {} unidades del articulo en el "
+                         "almacen despues del conteo".format(num_bonito(mov)))
         if (r.get("_serie_raw") is None
                 and norm_serie(r.get("serie")) != "-"):
             notas.append("Stock a fecha = total del articulo en el almacen "
@@ -1041,9 +1164,84 @@ def consultar_stock_fecha(config, resultados, log=print):
             r["observacion"] = ("; ".join([r["observacion"]] + notas)
                                 if r.get("observacion") else "; ".join(notas))
 
+    sin_stock = sin_almacen + (len(filas) - rellenas)
     log("Stock a fecha: {} filas calculadas ({} consultas distintas){}".format(
         rellenas, len(ids),
-        "; {} filas con almacen sin mapear".format(sin_almacen) if sin_almacen else ""))
+        "; {} filas sin stock a fecha".format(sin_stock) if sin_stock else ""))
+    return rellenas, sin_stock
+
+
+def consultar_stock_fecha_sin_alm(config, filas, sistema, log=print):
+    """
+    Rellena 'stock_fecha' y 'diferencia' de la hoja SIN_SISTEMA_SIN_ALMACEN:
+    para cada fila que el sistema SI tiene (en otro almacen), consulta el
+    stock al inicio del dia del conteo en esos almacenes y compara contra el
+    Conteo Base.  Devuelve las filas calculadas.
+    """
+    if pyodbc is None or not filas:
+        return 0
+    if not config.get("SQL_SERVER") or not config.get("SQL_DATABASE"):
+        return 0
+
+    mapa_alm = _mapa_almacenes(config)
+    ids = {}
+    pendientes = []         # (id, fila, candidatos)
+    for r in filas:
+        # _existe es booleano (True = el sistema lo tiene en otro almacen)
+        if r.get("_existe") is not True or not r.get("fecha"):
+            continue
+        fecha = fecha_a_aammdd(r["fecha"])
+        if not fecha:
+            continue
+        consulta = []
+        for k in r.get("_candidatos", []):
+            reg = sistema.get(k)
+            if reg is None:
+                continue
+            cod_alm = mapa_alm.get(norm_almacen(reg["almacen"]))
+            if not cod_alm:
+                continue
+            solicitud = (norm_texto(r["codigo"]), cod_alm,
+                         _serie_para_consulta(reg["serie_raw"]), fecha)
+            if solicitud not in ids:
+                ids[solicitud] = len(ids) + 1
+            consulta.append(ids[solicitud])
+        if consulta:
+            pendientes.append((consulta, r))
+
+    if not pendientes:
+        return 0
+
+    por_id = _consultar_stock(config, ids, log)
+    if por_id is None:
+        return 0
+
+    rellenas = 0
+    for consulta, r in pendientes:
+        stock = 0.0
+        mov = 0.0
+        hallado = False
+        for pid in consulta:
+            if pid in por_id:
+                _base, m, s = por_id[pid]
+                stock += s
+                mov += m
+                hallado = True
+        if not hallado:
+            continue
+        conteo_base = parse_numero(r.get("base"))
+        r["stock_fecha"] = num_bonito(stock)
+        r["mov_post"] = num_bonito(mov)
+        r["diferencia"] = num_bonito(conteo_base - stock)
+        r["_delta_abs"] = abs(conteo_base - stock)
+        if abs(mov) > 1e-9:
+            nota = "El sistema cambio {} unidades despues del conteo".format(
+                num_bonito(mov))
+            r["observacion"] = ("; ".join([r["observacion"], nota])
+                                if r.get("observacion") else nota)
+        rellenas += 1
+
+    log("Stock a fecha (otros almacenes): {} filas calculadas".format(rellenas))
     return rellenas
 
 
@@ -1117,38 +1315,42 @@ def escribir_excel(resultados, tabla, ruta, meta, totales_almacen, totales_serie
     ws = wb.create_sheet("TOTALES")
     ws["A1"] = "TOTALES POR ALMACEN Y POR SERIE / LOTE"
     ws["A1"].font = Font(size=14, bold=True, color="1F4E79")
-    ws["A2"] = ("'Conteo Base' suma solo lo capturado; 'Existencia' solo lo que cruzo con el "
-                "sistema; 'Diferencia' solo las filas que tienen los dos numeros "
-                "('Filas con ambos' indica sobre cuantas filas se calculo). Si dos conteos "
-                "cruzaron la misma clave del sistema, su existencia se cuenta una sola vez "
-                "(filas marcadas 'Existencia compartida' en el detalle).")
+    ws["A2"] = ("'Diferencia' = Conteo Base - Stock a fecha (stock al inicio del dia en que "
+                "se capturo, con dbo.fn_stock_articulo); 'Existencia' es solo el stock actual "
+                "del sistema, dato informativo que NO entra en la diferencia. "
+                "'Filas con ambos' indica sobre cuantas filas se calculo. En la tabla por "
+                "serie/lote no se consideran las filas sin serie ('-').")
     ws["A2"].font = Font(italic=True, color="595959")
 
     encabezados_tot = [e for _, e in COLUMNAS_TOTALES]
     fila = escribir_bloque(
         ws, 4, "POR ALMACEN", encabezados_tot,
-        [[t[c] for c, _ in COLUMNAS_TOTALES] for t in totales_almacen],
+        [[t.get(c, "") for c, _ in COLUMNAS_TOTALES] for t in totales_almacen],
         cabecera_fill, cabecera_font, borde, resaltar_ultima=True)
+    encabezados_serie = [e for _, e in COLUMNAS_TOTALES_SERIE]
     escribir_bloque(
-        ws, fila, "POR SERIE / LOTE", encabezados_tot,
-        [[t[c] for c, _ in COLUMNAS_TOTALES] for t in totales_serie],
+        ws, fila, "POR SERIE / LOTE  (sin series '-')", encabezados_serie,
+        [[t.get(c, "") for c, _ in COLUMNAS_TOTALES_SERIE] for t in totales_serie],
         cabecera_fill, cabecera_font, borde, resaltar_ultima=True)
 
-    anchos_tot = {"Grupo": 36, "Filas": 8, "Conteo Base": 14, "Existencia": 14,
+    anchos_tot = {"Grupo": 34, "Filas": 8, "Conteo Base": 14, "Existencia": 14,
                   "Diferencia": 14, "Filas con ambos": 17, "Sin sistema": 12, "Sin conteo": 12}
     for i, encabezado in enumerate(encabezados_tot, start=1):
         ws.column_dimensions[get_column_letter(i)].width = anchos_tot.get(encabezado, 14)
+    # Columnas extra de la tabla por serie/lote (Codigo y Descripcion)
+    ws.column_dimensions[get_column_letter(len(encabezados_tot) + 1)].width = 22
+    ws.column_dimensions[get_column_letter(len(encabezados_tot) + 2)].width = 52
 
     # ---- Hoja POR_CODIGO (gran total por producto) ----
     ws = wb.create_sheet("POR_CODIGO")
     ws["A1"] = "GRAN TOTAL POR CODIGO DE PRODUCTO"
     ws["A1"].font = Font(size=14, bold=True, color="1F4E79")
-    ws["A2"] = ("Agrupa todas las claves (almacenes y series) de cada codigo: 'Conteo Base' es "
-                "todo lo capturado, 'Existencia' es todo lo que tiene QINVENTARIO_MINIMO para "
-                "ese codigo (cada clave del sistema se cuenta una sola vez) y 'Diferencia' = "
-                "Conteo Base - Existencia del producto. Incluye lo que solo existe de un lado "
-                "('Sin sistema' / 'Sin conteo'), por eso sirve de gran total para contrastar "
-                "el conteo capturado contra el total del sistema.")
+    ws["A2"] = ("Solo articulos CON conteo base (los que no se contaron no aportan). "
+                "'Diferencia' suma la diferencia de CADA FILA al dia de su propia captura "
+                "(Conteo Base - Stock a fecha, dbo.fn_stock_articulo) y 'Filas con ambos' "
+                "indica sobre cuantas filas se calculo; las series sin conteo se muestran "
+                "pero no aportan diferencia. 'Existencia' es solo el stock actual, dato "
+                "informativo que NO entra en la diferencia.")
     ws["A2"].font = Font(italic=True, color="595959")
 
     encabezados_cod = [e for _, e in COLUMNAS_CODIGO]
@@ -1222,7 +1424,8 @@ def escribir_excel(resultados, tabla, ruta, meta, totales_almacen, totales_serie
             "Codigo": 16, "Descripcion": 52, "Marca": 24, "Serie/Lote": 14,
             "Almacen": 30, "Presentacion": 14, "Und x Present": 13, "Conteo": 10,
             "Conteo Base": 12, "Existencia": 12, "Diferencia": 12,
-            "Stock a fecha": 14, "Dif a fecha": 13, "Mov. posterior": 14,
+            "Stock a fecha": 14,
+            "Mov. posterior": 14,
             "Fecha conteo": 13,
             "Estado": 20,
             "Observacion": 62, "Ubicaciones": 26, "Inventariadores": 30, "Filas conteo": 12,
@@ -1257,8 +1460,9 @@ def escribir_excel(resultados, tabla, ruta, meta, totales_almacen, totales_serie
 
     anchos_sin_alm = {
         "Codigo": 16, "Descripcion": 50, "Serie/Lote": 14, "Almacen (conteo)": 30,
-        "Presentacion": 13, "Conteo": 10, "Conteo Base": 12, "Existe en sistema": 17,
-        "Almacen(es) del sistema": 44, "Existencia sistema": 17, "Diferencia": 12,
+        "Presentacion": 13, "Conteo": 10, "Conteo Base": 12, "Fecha conteo": 13,
+        "Existe en sistema": 17, "Almacen(es) del sistema": 44, "Existencia sistema": 17,
+        "Stock a fecha": 14, "Diferencia": 12,
         "Observacion": 56,
     }
     for i, encabezado in enumerate(encabezados_sin_alm, start=1):
@@ -1374,8 +1578,13 @@ def ejecutar(ruta_conteos, ruta_sistema=None, barrido=None, salida=None,
     idx = indice_codigo_serie(sistema)
     resultados = cruzar(grupos, sistema, idx)
 
-    # 3b. Stock al inicio del dia del conteo (dbo.fn_stock_articulo)
-    n_stock = consultar_stock_fecha(config, resultados, log=log) if stock_fecha else 0
+    # 3b. Stock al inicio del dia del conteo (dbo.fn_stock_articulo).  A partir
+    #     de aqui 'Diferencia' y el estado salen de AHORA, no de la existencia
+    #     actual: la diferencia es al dia de la captura.
+    if stock_fecha:
+        n_stock, sin_stock = consultar_stock_fecha(config, resultados, log=log)
+    else:
+        n_stock, sin_stock = 0, 0
 
     tabla = resumen(resultados)
 
@@ -1390,8 +1599,11 @@ def ejecutar(ruta_conteos, ruta_sistema=None, barrido=None, salida=None,
 
     # 4. Hojas nuevas
     totales_almacen = armar_totales(resultados, "almacen")
-    totales_serie = armar_totales(resultados, "serie")
+    # Por serie/lote se excluye '-' (conteo sin serie) y se agrega el articulo.
+    totales_serie = armar_totales(resultados, "serie", excluir="-", con_articulo=True)
     sin_sistema_sin_alm = revisar_sin_almacen(resultados, sistema, idx)
+    if stock_fecha:
+        consultar_stock_fecha_sin_alm(config, sin_sistema_sin_alm, sistema, log=log)
     totales_codigo = armar_totales_codigo(resultados)
 
     # 5. Salida
@@ -1412,9 +1624,23 @@ def ejecutar(ruta_conteos, ruta_sistema=None, barrido=None, salida=None,
     ]
     if stock_fecha:
         meta.append((
-            "Stock a fecha",
-            "{} filas con dbo.fn_stock_articulo (stock al inicio del dia del conteo)".format(
-                n_stock) if n_stock else "no calculado (sin conexion o sin fecha de conteo)"))
+            "Base de la diferencia",
+            "Stock a fecha (dbo.fn_stock_articulo), al inicio del dia de cada captura"))
+        if n_stock:
+            meta.append(("Filas con stock a fecha", n_stock))
+        elif sin_stock:
+            meta.append((
+                "Stock a fecha",
+                "no calculado: la diferencia quedo contra la existencia actual"))
+        if sin_stock:
+            meta.append((
+                "Filas sin stock a fecha",
+                "{} (almacen sin mapear): diferencia contra la existencia actual".format(
+                    sin_stock)))
+    else:
+        meta.append((
+            "Base de la diferencia",
+            "Existencia actual (--sin-stock-fecha: sin recalcular al dia del conteo)"))
 
     if Workbook is not None:
         escribir_excel(resultados, tabla, ruta_salida, meta,
