@@ -710,6 +710,7 @@ COLUMNAS_TOTALES = [
     ("grupo", "Grupo"),
     ("filas", "Filas"),
     ("base", "Conteo Base"),
+    ("stock_fecha", "Stock a fecha"),
     ("diferencia", "Diferencia"),
     ("ambos", "Filas con ambos"),
     ("sin_sistema", "Sin sistema"),
@@ -729,10 +730,12 @@ def armar_totales(resultados, campo, excluir=None, con_articulo=False):
     """
     Totales agrupados por `campo` ('almacen' o 'serie').
 
-    'Conteo Base' suma solo lo capturado y 'Diferencia' es la suma de las
-    diferencias de cada fila, calculadas contra el Stock a fecha; por eso
-    tambien se devuelve 'Filas con ambos' para saber sobre cuantas filas se
-    calculo.  La existencia actual no se muestra ni se suma.
+    'Conteo Base' suma solo lo capturado, 'Stock a fecha' suma el stock
+    calculado al dia de cada captura (para ver de donde sale cada numero) y
+    'Diferencia' es la suma de las diferencias de cada fila, calculadas
+    contra el Stock a fecha; por eso tambien se devuelve 'Filas con ambos'
+    para saber sobre cuantas filas se calculo.  La existencia actual no se
+    muestra ni se suma.
 
     `excluir` descarta un grupo (p. ej. '-' en serie/lote, que es un conteo
     sin serie).  `con_articulo` agrega Codigo y Descripcion de cada grupo.
@@ -744,7 +747,7 @@ def armar_totales(resultados, campo, excluir=None, con_articulo=False):
             continue
         t = grupos.get(g)
         if t is None:
-            t = {"grupo": g, "filas": 0, "base": 0.0,
+            t = {"grupo": g, "filas": 0, "base": 0.0, "stock_fecha": 0.0,
                  "diferencia": 0.0, "ambos": 0, "sin_sistema": 0, "sin_conteo": 0}
             if con_articulo:
                 t["_codigos"] = set()
@@ -758,6 +761,8 @@ def armar_totales(resultados, campo, excluir=None, con_articulo=False):
                 t["_descripciones"].add(str(r["descripcion"]))
         if isinstance(r.get("base"), (int, float)):
             t["base"] += r["base"]
+        if isinstance(r.get("stock_fecha"), (int, float)):
+            t["stock_fecha"] += r["stock_fecha"]
         if isinstance(r.get("diferencia"), (int, float)):
             t["diferencia"] += r["diferencia"]
             t["ambos"] += 1
@@ -780,9 +785,16 @@ def armar_totales(resultados, campo, excluir=None, con_articulo=False):
                 t["descripcion"] = ""
 
     filas = sorted(grupos.values(),
-                   key=lambda t: (-abs(t["diferencia"]), t["grupo"]))
+                   key=lambda t: (-abs(t["diferencia"] or 0.0), t["grupo"]))
 
-    columnas = ("filas", "base", "diferencia", "ambos",
+    # Grupos sin ninguna fila con stock a fecha: la diferencia no existe
+    # (mejor vacio que un cero enganoso).
+    for t in filas:
+        if t["ambos"] == 0:
+            t["stock_fecha"] = None
+            t["diferencia"] = None
+
+    columnas = ("filas", "base", "stock_fecha", "diferencia", "ambos",
                 "sin_sistema", "sin_conteo")
     total = {"grupo": "TOTAL"}
     for c in columnas:
@@ -792,10 +804,12 @@ def armar_totales(resultados, campo, excluir=None, con_articulo=False):
         total["descripcion"] = ""
     for t in filas:
         for c in columnas:
-            total[c] += t[c]
+            total[c] += t[c] or 0
     filas.append(total)
     for t in filas:
-        for c in ("base", "diferencia"):
+        for c in ("base", "stock_fecha", "diferencia"):
+            if t[c] is None:
+                continue
             t[c] = num_bonito(t[c])
     return filas
 
@@ -805,6 +819,7 @@ COLUMNAS_CODIGO = [
     ("descripcion", "Descripcion"),
     ("filas", "Filas"),
     ("base", "Conteo Base"),
+    ("stock_fecha", "Stock a fecha"),
     ("diferencia", "Diferencia"),
     ("ambos", "Filas con ambos"),
     ("sin_sistema", "Sin sistema"),
@@ -818,9 +833,10 @@ def armar_totales_codigo(resultados):
 
     Solo se listan los articulos CON conteo base (los que no se contaron no
     aportan a la diferencia).  'Conteo Base' suma todo lo capturado para el
-    codigo y 'Diferencia' suma la diferencia de CADA FILA al dia de su propia
-    captura (Conteo Base - Stock a fecha); 'Filas con ambos' indica sobre
-    cuantas filas se calculo (las que no tienen stock a fecha quedan fuera).
+    codigo, 'Stock a fecha' suma el stock calculado al dia de cada captura y
+    'Diferencia' suma la diferencia de CADA FILA al dia de su propia captura
+    (Conteo Base - Stock a fecha); 'Filas con ambos' indica sobre cuantas
+    filas se calculo (las que no tienen stock a fecha quedan fuera).
 
     La existencia actual no se muestra ni se suma.
     """
@@ -830,7 +846,7 @@ def armar_totales_codigo(resultados):
         g = grupos.get(cod)
         if g is None:
             g = {"grupo": cod, "descripcion": "", "filas": 0, "base": 0.0,
-                 "diferencia": 0.0, "ambos": 0,
+                 "stock_fecha": 0.0, "diferencia": 0.0, "ambos": 0,
                  "sin_sistema": 0, "sin_conteo": 0}
             grupos[cod] = g
         g["filas"] += 1
@@ -838,6 +854,8 @@ def armar_totales_codigo(resultados):
             g["descripcion"] = r["descripcion"]
         if isinstance(r.get("base"), (int, float)):
             g["base"] += r["base"]
+        if isinstance(r.get("stock_fecha"), (int, float)):
+            g["stock_fecha"] += r["stock_fecha"]
         if isinstance(r.get("diferencia"), (int, float)):
             g["diferencia"] += r["diferencia"]
             g["ambos"] += 1
@@ -851,20 +869,23 @@ def armar_totales_codigo(resultados):
     filas = [t for t in grupos.values() if t["base"] > 0]
     for t in filas:
         if t["ambos"] == 0:
+            t["stock_fecha"] = None
             t["diferencia"] = None
     filas.sort(key=lambda t: (-abs(t["diferencia"] or 0.0), t["grupo"]))
 
     total = {"grupo": "TOTAL", "descripcion": "", "filas": 0, "base": 0.0,
-             "diferencia": 0.0, "ambos": 0,
+             "stock_fecha": 0.0, "diferencia": 0.0, "ambos": 0,
              "sin_sistema": 0, "sin_conteo": 0}
     for t in filas:
-        for c in ("filas", "base", "diferencia", "ambos",
+        for c in ("filas", "base", "stock_fecha", "diferencia", "ambos",
                   "sin_sistema", "sin_conteo"):
             total[c] += t[c] or 0
-    total["diferencia"] = None if total["ambos"] == 0 else total["diferencia"]
+    if total["ambos"] == 0:
+        total["stock_fecha"] = None
+        total["diferencia"] = None
     filas.append(total)
     for t in filas:
-        for c in ("base", "diferencia"):
+        for c in ("base", "stock_fecha", "diferencia"):
             if t[c] is None:
                 continue
             t[c] = num_bonito(t[c])
@@ -979,8 +1000,8 @@ def _consultar_stock(config, ids, log=print):
         conn = _conexion(config)
         cursor = conn.cursor()
         cursor.execute(
-            "CREATE TABLE #stockq (id INT PRIMARY KEY, cod VARCHAR(30), "
-            "alm CHAR(4), serie VARCHAR(50), fecha CHAR(8))")
+            "CREATE TABLE #stockq (id INT PRIMARY KEY, cod VARCHAR(100), "
+            "alm VARCHAR(20), serie VARCHAR(200), fecha CHAR(8))")
         cursor.executemany(
             "INSERT INTO #stockq (id, cod, alm, serie, fecha) VALUES (?, ?, ?, ?, ?)",
             [(pid, cod, alm, serie, fecha)
@@ -1061,6 +1082,7 @@ def consultar_stock_fecha(config, resultados, log=print):
     ids = {}
     filas = []              # (id, resultado)
     sin_almacen = 0
+    codigos_largos = 0
     for r in pendientes:
         fecha = fecha_a_aammdd(r.get("fecha", ""))
         if not fecha:
@@ -1069,10 +1091,17 @@ def consultar_stock_fecha(config, resultados, log=print):
         if not cod_alm:
             sin_almacen += 1
             continue
+        cod = norm_texto(r.get("codigo"))
+        # dbo.fn_stock_articulo recibe VARCHAR(30); un codigo mas largo que
+        # eso no existe en el sistema (el maximo real es 19) y solo provoca
+        # error 8152 de truncamiento, asi que se omite.
+        if len(cod) > 30:
+            codigos_largos += 1
+            continue
         # Serie: se pasa la que tiene el sistema; si la clave no esta en el
         # sistema se consulta vacio = TOTAL del articulo en el almacen.
         serie = _serie_para_consulta(r.get("_serie_raw"))
-        solicitud = (norm_texto(r.get("codigo")), cod_alm, serie, fecha)
+        solicitud = (cod, cod_alm, serie, fecha)
         if solicitud not in ids:
             ids[solicitud] = len(ids) + 1
         filas.append((ids[solicitud], r))
@@ -1144,10 +1173,15 @@ def consultar_stock_fecha(config, resultados, log=print):
             r["observacion"] = ("; ".join([r["observacion"]] + notas)
                                 if r.get("observacion") else "; ".join(notas))
 
-    sin_stock = sin_almacen + (len(filas) - rellenas)
+    sin_stock = sin_almacen + codigos_largos + (len(filas) - rellenas)
+    extra = ""
+    if sin_stock:
+        extra = "; {} filas sin stock a fecha".format(sin_stock)
+    if codigos_largos:
+        extra += "; {} con codigo de mas de 30 caracteres (fuera del limite de la funcion)".format(
+            codigos_largos)
     log("Stock a fecha: {} filas calculadas ({} consultas distintas){}".format(
-        rellenas, len(ids),
-        "; {} filas sin stock a fecha".format(sin_stock) if sin_stock else ""))
+        rellenas, len(ids), extra))
     return rellenas, sin_stock
 
 
@@ -1296,10 +1330,12 @@ def escribir_excel(resultados, tabla, ruta, meta, totales_almacen, totales_serie
     ws = wb.create_sheet("TOTALES")
     ws["A1"] = "TOTALES POR ALMACEN Y POR SERIE / LOTE"
     ws["A1"].font = Font(size=14, bold=True, color="1F4E79")
-    ws["A2"] = ("'Diferencia' = Conteo Base - Stock a fecha (stock al inicio del dia en que "
-                "se capturo, con dbo.fn_stock_articulo). 'Filas con ambos' indica sobre "
-                "cuantas filas se calculo. En la tabla por serie/lote van primero Codigo y "
-                "Descripcion y no se consideran las filas sin serie ('-').")
+    ws["A2"] = ("'Conteo Base' suma todas las filas del grupo; 'Stock a fecha' es el stock "
+                "al inicio del dia de cada captura (dbo.fn_stock_articulo) y 'Diferencia' = "
+                "Conteo Base - Stock a fecha fila por fila, sumada solo sobre las filas con "
+                "ambos datos ('Filas con ambos'), por eso las tres columnas no siempre "
+                "cierran. En la tabla por serie/lote van primero Codigo y Descripcion y no "
+                "se consideran las filas sin serie ('-').")
     ws["A2"].font = Font(italic=True, color="595959")
 
     # La tabla por serie/lote empieza en la columna A (Codigo, Descripcion,
@@ -1317,8 +1353,8 @@ def escribir_excel(resultados, tabla, ruta, meta, totales_almacen, totales_serie
         cabecera_fill, cabecera_font, borde, resaltar_ultima=True, columna=3)
 
     anchos_tot = {"Codigo": 24, "Descripcion": 52, "Grupo": 34, "Filas": 8,
-                  "Conteo Base": 14, "Diferencia": 14, "Filas con ambos": 17,
-                  "Sin sistema": 12, "Sin conteo": 12}
+                  "Conteo Base": 14, "Stock a fecha": 15, "Diferencia": 14,
+                  "Filas con ambos": 17, "Sin sistema": 12, "Sin conteo": 12}
     for i, encabezado in enumerate(encabezados_serie, start=1):
         ws.column_dimensions[get_column_letter(i)].width = anchos_tot.get(encabezado, 14)
     # La tabla por almacen se escribe a partir de la columna C: respeta el
@@ -1333,10 +1369,11 @@ def escribir_excel(resultados, tabla, ruta, meta, totales_almacen, totales_serie
     ws["A1"] = "GRAN TOTAL POR CODIGO DE PRODUCTO"
     ws["A1"].font = Font(size=14, bold=True, color="1F4E79")
     ws["A2"] = ("Solo articulos CON conteo base (los que no se contaron no aportan). "
-                "'Diferencia' suma la diferencia de CADA FILA al dia de su propia captura "
-                "(Conteo Base - Stock a fecha, dbo.fn_stock_articulo) y 'Filas con ambos' "
-                "indica sobre cuantas filas se calculo; las series sin conteo se muestran "
-                "pero no aportan diferencia.")
+                "'Stock a fecha' es el stock calculado al dia de cada captura "
+                "(dbo.fn_stock_articulo); 'Diferencia' = Conteo Base - Stock a fecha fila "
+                "por fila, sumada solo sobre las filas con ambos datos ('Filas con ambos'), "
+                "por eso las tres columnas no siempre cierran. Las series sin conteo se "
+                "muestran pero no aportan diferencia.")
     ws["A2"].font = Font(italic=True, color="595959")
 
     encabezados_cod = [e for _, e in COLUMNAS_CODIGO]
@@ -1358,7 +1395,7 @@ def escribir_excel(resultados, tabla, ruta, meta, totales_almacen, totales_serie
                 celda.font = Font(color="9C0006", bold=True)
 
     anchos_cod = {"Codigo": 22, "Descripcion": 52, "Filas": 8, "Conteo Base": 14,
-                  "Diferencia": 14, "Filas con ambos": 17,
+                  "Stock a fecha": 15, "Diferencia": 14, "Filas con ambos": 17,
                   "Sin sistema": 12, "Sin conteo": 12}
     for i, encabezado in enumerate(encabezados_cod, start=1):
         ws.column_dimensions[get_column_letter(i)].width = anchos_cod.get(encabezado, 14)

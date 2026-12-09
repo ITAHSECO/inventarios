@@ -154,6 +154,11 @@ Se usa `dbo.fn_stock_articulo` de SQL Server (ver `utiles/fn_stock_articulo.sql`
   `Diferencia` quedan vacías; es la única hoja que muestra `Existencia`
   (stock actual pendiente de regularizar).
 * Filas sin almacén: quedan con estas columnas vacías.
+* Filas con `Codigo` de **más de 30 caracteres** (p. ej. una descripción escrita
+  en el campo de código): no se pueden consultar, porque la función recibe
+  `VARCHAR(30)` y SQL Server devolvía el error `8152 String or binary data
+  would be truncated`. Se omiten y se avisa en el log; el máximo real de
+  códigos en el sistema es 19.
 
 Notas automáticas en `Observacion`:
 
@@ -183,20 +188,23 @@ Si no hay conexión a SQL Server, si la función no existe, o con
 
 * `RESUMEN` — fecha, archivos, base de la diferencia, y el conteo por categoría
   con la suma de diferencias.
-* `TOTALES` — dos tablas apiladas, con `Filas`, `Conteo Base`, `Diferencia`,
-  `Filas con ambos`, `Sin sistema`, `Sin conteo` y una fila `TOTAL` (ordenadas
-  por magnitud de la diferencia). `Diferencia` = suma de las diferencias de cada
-  fila contra su `Stock a fecha`; no hay columna de existencia. La tabla **por
+* `TOTALES` — dos tablas apiladas, con `Filas`, `Conteo Base`, `Stock a fecha`,
+  `Diferencia`, `Filas con ambos`, `Sin sistema`, `Sin conteo` y una fila
+  `TOTAL` (ordenadas por magnitud de la diferencia). `Stock a fecha` va justo
+  después de `Conteo Base` para mostrar de dónde sale el cálculo:
+  `Diferencia` = suma de (`Conteo Base` − `Stock a fecha`) de cada fila, solo
+  sobre las filas con ambos datos (`Filas con ambos`), por eso las tres
+  columnas no siempre cierran. No hay columna de existencia. La tabla **por
   serie/lote** va primero: empieza con `Codigo` y `Descripcion` (columnas A y B)
   y no considera las filas sin serie (`-`); la tabla **por almacén** se escribe
   a partir de la columna C para quedar alineada.
 * `POR_CODIGO` — **gran total por código de producto**, **solo de los artículos
   que tienen `Conteo Base`** (los que no se contaron no aportan):
-  `Conteo Base` = todo lo capturado del producto y `Diferencia` = suma de la
-  diferencia de cada fila **al día de su propia captura** (`Filas con ambos`
-  indica sobre cuántas filas se calculó). Sin columna de existencia.
-  Ordenada por magnitud de la diferencia; `Diferencia` en verde cuando es 0 y
-  roja cuando no.
+  `Conteo Base` = todo lo capturado del producto, `Stock a fecha` = el stock
+  calculado al día de cada captura y `Diferencia` = suma de la diferencia de
+  cada fila (`Filas con ambos` indica sobre cuántas filas se calculó). Sin
+  columna de existencia. Ordenada por magnitud de la diferencia; `Diferencia`
+  en verde cuando es 0 y roja cuando no.
 * `DIFERENCIAS` — `DIFERENCIA` + `REVISAR_DUPLICADO` + `SIN_ALMACEN`, de mayor a menor diferencia.
 * `SIN_SISTEMA` — contado, no está en el sistema.
 * `SIN_CONTEO` — en el sistema, sin conteo aún. **Única hoja con `Existencia`**
