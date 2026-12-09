@@ -652,12 +652,13 @@ Verificado y corregido directamente contra la BD:
 - **La diferencia es SIEMPRE `Conteo Base − Stock a fecha`** (stock al inicio del día de la captura). La `EXISTENCIA` actual **no entra en ningún cálculo** y solo se muestra en la hoja `SIN_CONTEO` (artículos con stock pendiente de regularizar).
 - **Estados:** `IGUAL`, `DIFERENCIA`, `REVISAR_DUPLICADO`, `SIN_SISTEMA`, `SIN_CONTEO`, `SIN_ALMACEN`.
 - **Hojas:** `RESUMEN`, `TOTALES`, `POR_CODIGO`, `DIFERENCIAS`, `SIN_SISTEMA`, `SIN_CONTEO`, `TODO`, `SIN_SISTEMA_SIN_ALMACEN`.
-  - `TOTALES`: tabla **por serie/lote** primero — columnas A/B = `Codigo`, `Descripcion` — y **sin filas de serie `-`**; la tabla **por almacén** se escribe desde la columna C (alineada).
-  - `POR_CODIGO`: **solo artículos con `Conteo Base`**; `Diferencia` = suma de la diferencia de cada fila **al día de su propia captura**.
+  - `TOTALES`: tabla **por serie/lote** primero — columnas A/B = `Codigo`, `Descripcion` — y **sin filas de serie `-`**; la tabla **por almacén** se escribe desde la columna C (alineada). En **ambas tablas** la columna `Stock a fecha` va **justo después de `Conteo Base`** (para ver de dónde sale el cálculo): `Diferencia` = suma de `Conteo Base − Stock a fecha` **solo sobre las filas con ambos datos** (`Filas con ambos`), por eso las tres columnas no siempre cierran.
+  - `POR_CODIGO`: **solo artículos con `Conteo Base`**; también con `Stock a fecha` después de `Conteo Base` y `Diferencia` = suma de la diferencia de cada fila **al día de su propia captura**.
   - `TODO`: **solo filas con `Conteo Base`** (los `SIN_CONTEO` se quedan en su hoja).
   - `SIN_SISTEMA_SIN_ALMACEN`: re-chequeo por `Codigo + Serie` **ignorando el almacén**, con `Stock a fecha`, `Mov. posterior` y `Diferencia` en los almacenes donde el sistema sí lo tiene.
   - Sin columna `Existencia` en el resto de hojas.
 - Notas automáticas en `Observacion`: movimiento posterior (explica/ cierra la diferencia), "Stock a fecha = total del artículo en el almacén" (clave inexistente), "Clave del sistema compartida con otro conteo".
+- **Límite de la función:** `dbo.fn_stock_articulo` recibe `VARCHAR(30)`; un `Codigo` de más de 30 caracteres (p. ej. una descripción en el campo de código) provocaba el error `22001 / 8152 String or binary data would be truncated`. Esas filas **se omiten** del stock a fecha (con aviso en el log): el máximo real de códigos en el sistema es 19.
 - **Uso:** `python utiles/diferencias.py utiles/conteos.csv -o utiles/reporte_diferencias.xlsx` (flag `--sin-stock-fecha` para saltear el recálculo; sin conexión el reporte se genera igual, con la diferencia contra la existencia actual).
 - Documentación completa de columnas/hojas: **`utiles/LEEME_diferencias.md`**.
 
