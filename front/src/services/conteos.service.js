@@ -7,6 +7,10 @@ export const conteosService = {
     if (params.page) query.set('page', params.page);
     if (params.limit) query.set('limit', params.limit);
     if (params.barrido) query.set('barrido', params.barrido);
+    if (params.barrido_id) query.set('barrido_id', params.barrido_id);
+    if (params.codigo) query.set('codigo', params.codigo);
+    if (params.estado_conteo) query.set('estado_conteo', params.estado_conteo);
+    if (params.search) query.set('search', params.search);
     const qs = query.toString();
     return api.get(`/conteos${qs ? '?' + qs : ''}`);
   },
@@ -40,4 +44,14 @@ export const conteosService = {
       headers: { ...(token && { Authorization: `Bearer ${token}` }) },
     });
   },
+  // Revisión de capturas (admin)
+  duplicados: (params = {}) => {
+    const query = new URLSearchParams();
+    if (params.barrido_id) query.set('barrido_id', params.barrido_id);
+    if (params.barrido) query.set('barrido', params.barrido);
+    if (params.estado_conteo) query.set('estado_conteo', params.estado_conteo);
+    const qs = query.toString();
+    return api.get(`/conteos/duplicados${qs ? '?' + qs : ''}`);
+  },
+  accionesMasivas: (ids, accion) => api.post('/conteos/acciones', { ids, accion }),
 };

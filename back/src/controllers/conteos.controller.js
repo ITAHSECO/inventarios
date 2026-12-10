@@ -151,6 +151,30 @@ class ConteosController {
       next(error);
     }
   }
+
+  async listarDuplicados(req, res, next) {
+    try {
+      const result = await conteosService.listarDuplicados(req.validated.query);
+      return success(res, { data: result.data, meta: { total: result.total } });
+    } catch (error) {
+      next(error);
+    }
+  }
+
+  async accionesMasivas(req, res, next) {
+    try {
+      const { ids, accion } = req.validated.body;
+      const result = await conteosService.accionesMasivas(ids, accion);
+      const mensajes = {
+        eliminar: `${result.procesados} conteo(s) eliminado(s)`,
+        desactivar: `${result.procesados} conteo(s) desactivado(s)`,
+        activar: `${result.procesados} conteo(s) activado(s)`,
+      };
+      return success(res, { message: mensajes[accion], ...result });
+    } catch (error) {
+      next(error);
+    }
+  }
 }
 
 // ------------------------------------------------------------

@@ -4,12 +4,16 @@ const logger = require('../utils/logger');
 const fetchAll = require('../utils/fetchAll');
 
 class ConteosService {
-  async list({ page, limit, barrido, codigo, inventariador_id, search }) {
-    let query = supabaseAdmin.from('captura_inventario_conteos').select('*', { count: 'exact' });
+  async list({ page, limit, barrido, barrido_id, codigo, inventariador_id, estado_conteo, search }) {
+    let query = supabaseAdmin
+      .from('captura_inventario_conteos')
+      .select('*, perfiles:inventariador_id (username, nombres, apellidos)', { count: 'exact' });
 
     if (barrido) query = query.eq('barrido', barrido.toUpperCase().trim());
+    if (barrido_id) query = query.eq('barrido_id', barrido_id);
     if (codigo) query = query.eq('codigo', codigo.toUpperCase().trim());
     if (inventariador_id) query = query.eq('inventariador_id', inventariador_id);
+    if (estado_conteo) query = query.eq('estado_conteo', estado_conteo);
     if (search) {
       query = query.or(`codigo.ilike.%${search}%,ubicacion.ilike.%${search}%,serie_lote.ilike.%${search}%`);
     }
@@ -140,15 +144,213 @@ class ConteosService {
       );
     }
 
+    const resultado = { ...updates };
+
+    // ------------------------------------------------------------
+    // Cambio de codigo: si el articulo corregido existe en la maestra,
+    // la descripcion pasa a ser la del codigo nuevo; si no existe, se
+    // conserva la actual y se avisa (no se borra informacion valida).
+    // ------------------------------------------------------------
+    let descripcionActualizada = false;
+    let aviso = null;
+    if (updates.codigo && updates.codigo !== existing.codigo) {
+      const maestra = await this._buscarEnMaestra(existing, updates.codigo);
+      if (maestra && maestra.descripcion) {
+        resultado.descripcion = maestra.descripcion;
+        descripcionActualizada = true;
+      } else {
+        aviso = `El codigo ${updates.codigo} no existe en la maestra de articulos; la descripcion se conserva sin cambios`;
+      }
+    }
+
+    // ------------------------------------------------------------
+    // Recalcular conteo_base = conteo x unidades por presentacion
+    // (mismo criterio que en create/bulkCreate).  Si la presentacion
+    // es UNIDAD, las unidades por presentacion no aplican.
+    // ------------------------------------------------------------
+    const conteoFinal = updates.conteo !== undefined ? updates.conteo : existing.conteo;
+    const cunidadFinal = 'cunidad' in updates ? (updates.cunidad || null) : existing.cunidad;
+    const uppFinal = 'unidades_por_presentacion' in updates
+      ? updates.unidades_por_presentacion
+      : existing.unidades_por_presentacion;
+
+    if ('cunidad' in updates && cunidadFinal && cunidadFinal !== 'UNIDAD'
+        && (!uppFinal || uppFinal <= 0)) {
+      throw ApiError.badRequest(
+        `Para la presentacion "${cunidadFinal}" debes indicar las unidades por presentacion`
+      );
+    }
+
+    // Presentacion UNIDAD (o sin presentacion) anula las unidades por
+    // presentacion: no tienen sentido en ese caso.
+    if ('cunidad' in updates && (!cunidadFinal || cunidadFinal === 'UNIDAD')) {
+      resultado.unidades_por_presentacion = null;
+    }
+
+    resultado.conteo_base = (cunidadFinal && cunidadFinal !== 'UNIDAD' && uppFinal)
+      ? conteoFinal * uppFinal
+      : conteoFinal;
+
     const { data, error } = await supabaseAdmin
       .from('captura_inventario_conteos')
-      .update({ ...updates, updated_at: new Date().toISOString() })
+      .update({ ...resultado, updated_at: new Date().toISOString() })
       .eq('id', id)
       .select()
       .single();
 
     if (error) throw ApiError.internal(error.message);
-    return data;
+    return { ...data, descripcion_actualizada: descripcionActualizada, aviso };
+  }
+
+  /**
+   * Busca un codigo en la maestra de articulos (planillasinventario),
+   * priorizando el barrido del conteo: primero por barrido_id, luego por
+   * el nombre del barrido y por ultimo en cualquier barrido (respaldo).
+   */
+  async _buscarEnMaestra(conteo, codigo) {
+    const buscar = async (filtros) => {
+      let query = supabaseAdmin
+        .from('planillasinventario')
+        .select('codigo, descripcion')
+        .eq('codigo', codigo)
+        .limit(1);
+      Object.entries(filtros).forEach(([col, val]) => { query = query.eq(col, val); });
+      const { data, error } = await query;
+      if (error || !data || data.length === 0) return null;
+      return data[0];
+    };
+
+    if (conteo.barrido_id) {
+      const hit = await buscar({ barrido_id: conteo.barrido_id });
+      if (hit) return hit;
+    }
+    if (conteo.barrido) {
+      const hit = await buscar({ barrido: String(conteo.barrido).toUpperCase().trim() });
+      if (hit) return hit;
+    }
+    return buscar({});
+  }
+
+  /**
+   * Revisión de duplicados: conteos que comparten barrido + codigo +
+   * serie/lote + almacen + ubicacion.  Devuelve grupos con mas de una fila,
+   * para que el administrador decida cual conservar.
+   */
+  async listarDuplicados({ barrido_id, barrido, estado_conteo = 'activo' }) {
+    const data = await fetchAll(({ from, to, count }) => {
+      let query = supabaseAdmin
+        .from('captura_inventario_conteos')
+        .select(
+          `id, barrido_id, barrido, codigo, descripcion, ubicacion, conteo, cunidad,
+           unidades_por_presentacion, conteo_base, almacen, serie_lote, estado_conteo,
+           solicita_eliminacion, created_at,
+           perfiles:inventariador_id (username, nombres, apellidos)`,
+          count ? { count: 'exact' } : undefined
+        );
+
+      if (barrido_id) query = query.eq('barrido_id', barrido_id);
+      if (barrido) query = query.eq('barrido', barrido.toUpperCase().trim());
+      if (estado_conteo) query = query.eq('estado_conteo', estado_conteo);
+
+      return query
+        .order('created_at', { ascending: true })
+        .order('id', { ascending: true })
+        .range(from, to);
+    });
+
+    const grupos = new Map();
+    for (const fila of data) {
+      const clave = [
+        fila.barrido_id || fila.barrido || '',
+        fila.codigo || '',
+        fila.serie_lote || '-',
+        fila.almacen || '',
+        fila.ubicacion || '',
+      ].join('|');
+      if (!grupos.has(clave)) grupos.set(clave, []);
+      grupos.get(clave).push(fila);
+    }
+
+    const duplicados = [];
+    grupos.forEach((filas, clave) => {
+      if (filas.length < 2) return;
+      const conteos = filas.map((f) => f.conteo);
+      duplicados.push({
+        clave,
+        barrido_id: filas[0].barrido_id,
+        barrido: filas[0].barrido,
+        codigo: filas[0].codigo,
+        descripcion: filas[0].descripcion,
+        serie_lote: filas[0].serie_lote,
+        almacen: filas[0].almacen,
+        ubicacion: filas[0].ubicacion,
+        total_filas: filas.length,
+        // true = todas las capturas dicen lo mismo; false = conteos distintos
+        identicos: conteos.every((c) => c === conteos[0]),
+        conteos,
+        filas: filas.map((f) => ({
+          id: f.id,
+          conteo: f.conteo,
+          cunidad: f.cunidad,
+          unidades_por_presentacion: f.unidades_por_presentacion,
+          conteo_base: f.conteo_base,
+          solicita_eliminacion: f.solicita_eliminacion,
+          estado_conteo: f.estado_conteo,
+          created_at: f.created_at,
+          inventariador: f.perfiles
+            ? [f.perfiles.nombres, f.perfiles.apellidos].filter(Boolean).join(' ')
+              || f.perfiles.username || '-'
+            : '-',
+        })),
+      });
+    });
+
+    duplicados.sort((a, b) => (a.identicos === b.identicos
+      ? b.total_filas - a.total_filas
+      : (a.identicos ? 1 : -1)));
+
+    return { total: duplicados.length, data: duplicados };
+  }
+
+  /**
+   * Acciones en masa sobre conteos marcados (revision de duplicados).
+   * eliminar = borrado fisico; desactivar = queda para auditoria y sale del
+   * export CSV; activar = deshacer un desactivado.
+   */
+  async accionesMasivas(ids, accion) {
+    logger.info({ ids: ids.length, accion }, '[ConteosService] AccionesMasivas');
+
+    if (accion === 'eliminar') {
+      const { data, error } = await supabaseAdmin
+        .from('captura_inventario_conteos')
+        .delete()
+        .in('id', ids)
+        .select('id');
+      if (error) throw ApiError.internal(error.message);
+      return { accion, procesados: (data || []).length };
+    }
+
+    if (accion === 'desactivar') {
+      const { data, error } = await supabaseAdmin
+        .from('captura_inventario_conteos')
+        .update({ estado_conteo: 'desactivado', solicita_eliminacion: false })
+        .in('id', ids)
+        .select('id');
+      if (error) throw ApiError.internal(error.message);
+      return { accion, procesados: (data || []).length };
+    }
+
+    if (accion === 'activar') {
+      const { data, error } = await supabaseAdmin
+        .from('captura_inventario_conteos')
+        .update({ estado_conteo: 'activo' })
+        .in('id', ids)
+        .select('id');
+      if (error) throw ApiError.internal(error.message);
+      return { accion, procesados: (data || []).length };
+    }
+
+    throw ApiError.badRequest('Accion no valida');
   }
 
   async supervisorEdit(id, updates, supervisorId) {

@@ -15,5 +15,6 @@ export const planillasService = {
   getBarridos: () => api.get('/planillas/barridos'),
   getAlmacenes: () => api.get('/planillas/almacenes'),
   getById: (id) => api.get(`/planillas/${id}`),
+  create: (data) => api.post('/planillas', data),
   bulkCreate: (barrido, planillas) => api.post('/planillas/bulk', { barrido, planillas }),
 };

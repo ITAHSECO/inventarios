@@ -9,6 +9,7 @@ import { renderCargas } from './pages/admin/cargas.js';
 import { renderBarridos } from './pages/admin/barridos.js';
 import { renderConfigCaptura } from './pages/admin/configcaptura.js';
 import { renderSolicitudesEliminacion } from './pages/admin/solicitudes-eliminacion.js';
+import { renderRevisarCapturas } from './pages/admin/revisar-capturas.js';
 import { renderCaptura } from './pages/inventariador/captura.js';
 import { renderReportes } from './pages/reportes/reportes.js';
 import { renderReporteDetallado } from './pages/reportes/reporte-detallado.js';
@@ -47,6 +48,7 @@ const routes = {
   '/admin/barridos': requireAuth(renderBarridos),
   '/admin/config-captura': requireAuth(renderConfigCaptura),
   '/admin/solicitudes-eliminacion': requireAuth(renderSolicitudesEliminacion),
+  '/admin/revisar-capturas': requireAuth(renderRevisarCapturas),
   '/captura': requireAuth(renderCaptura),
   '/reportes': requireAuth(renderReportes),
   '/reportes-detallado': requireAuth(renderReporteDetallado),

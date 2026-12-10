@@ -1,10 +1,15 @@
 import { catalogosService } from '../../services/catalogos.service.js';
+import { barridosService } from '../../services/barridos.service.js';
+import { planillasService } from '../../services/planillas.service.js';
 
 let currentPage = 1;
 let currentTabla = '';
 let currentActivo = '';
 let currentSearch = '';
 let tablas = [];
+
+// Catalogos para el alta de articulos (se cargan al abrir el modal).
+let opcionesArticulo = { barridos: [], almacenes: [], unidades: [], marcas: [], categorias: [] };
 
 export async function renderMaestra(container) {
   try {
@@ -19,7 +24,10 @@ export async function renderMaestra(container) {
           <a href="#/dashboard" class="btn btn-outline btn-sm">&larr; Dashboard</a>
           <h1>Tabla Maestra</h1>
         </div>
-        <button class="btn btn-primary btn-sm" id="btnNuevo">Nuevo Parametro</button>
+        <div style="display:flex;gap:0.5rem;">
+          <button class="btn btn-primary btn-sm" id="btnNuevo">Nuevo Parametro</button>
+          <button class="btn btn-primary btn-sm" id="btnNuevoArticulo">+ Nuevo Articulo</button>
+        </div>
       </header>
 
       <div class="filters-bar">
@@ -63,6 +71,7 @@ export async function renderMaestra(container) {
 
 function bindEvents() {
   document.getElementById('btnNuevo').addEventListener('click', () => openCreateModal());
+  document.getElementById('btnNuevoArticulo').addEventListener('click', openCreateArticuloModal);
   document.getElementById('filterTabla').addEventListener('change', (e) => {
     currentTabla = e.target.value;
     currentPage = 1;
@@ -248,12 +257,141 @@ function closeModal() {
   document.getElementById('modalError').style.display = 'none';
 }
 
+// ------------------------------------------------------------
+// Alta de articulos (maestra de planilla de inventario)
+// ------------------------------------------------------------
+async function openCreateArticuloModal() {
+  document.getElementById('modalTitle').textContent = 'Nuevo Articulo';
+  document.getElementById('modalBody').innerHTML = '<p class="loading">Cargando listas...</p>';
+  document.getElementById('modalError').style.display = 'none';
+  document.getElementById('modalOverlay').style.display = 'flex';
+
+  const seguro = async (p) => { try { return await p; } catch { return { data: [] }; } };
+  const [barridosRes, almRes, undRes, marcaRes, catRes] = await Promise.all([
+    seguro(barridosService.list({ limit: 100 })),
+    seguro(catalogosService.getActivos('ALMACEN')),
+    seguro(catalogosService.getActivos('CUNIDAD')),
+    seguro(catalogosService.getActivos('MARCA')),
+    seguro(catalogosService.getActivos('CATEGORIA')),
+  ]);
+
+  opcionesArticulo = {
+    barridos: barridosRes.data || [],
+    almacenes: almRes.data || [],
+    unidades: undRes.data || [],
+    marcas: marcaRes.data || [],
+    categorias: catRes.data || [],
+  };
+
+  const opciones = (lista, vacio = '-- Seleccione --') =>
+    `<option value="">${vacio}</option>` +
+    lista.map(o => `<option value="${esc(o.id_elemento || o)}">${esc(o.descripcion || o.id_elemento || o)}</option>`).join('');
+
+  document.getElementById('modalBody').innerHTML = `
+    <div class="form-row">
+      <div class="form-group">
+        <label for="a_barrido">Barrido *</label>
+        <select id="a_barrido" required>
+          <option value="">-- Seleccione --</option>
+          ${opcionesArticulo.barridos.map(b => `<option value="${esc(b.nombre)}">${esc(b.nombre)}</option>`).join('')}
+        </select>
+      </div>
+      <div class="form-group">
+        <label for="a_codigo">Codigo *</label>
+        <input type="text" id="a_codigo" required maxlength="50" placeholder="Ej: 00205-00">
+      </div>
+    </div>
+    <div class="form-group">
+      <label for="a_descripcion">Descripcion *</label>
+      <input type="text" id="a_descripcion" required maxlength="255" placeholder="Descripcion del articulo">
+    </div>
+    <div class="form-row">
+      <div class="form-group">
+        <label for="a_alm">Almacen *</label>
+        <select id="a_alm" required>${opciones(opcionesArticulo.almacenes)}</select>
+      </div>
+      <div class="form-group">
+        <label for="a_cunidad">Presentacion</label>
+        <select id="a_cunidad">${opciones(opcionesArticulo.unidades, '-- Sin presentacion --')}</select>
+      </div>
+    </div>
+    <div class="form-row">
+      <div class="form-group">
+        <label for="a_marca">Marca</label>
+        <select id="a_marca">${opciones(opcionesArticulo.marcas, '-- Sin marca --')}</select>
+      </div>
+      <div class="form-group">
+        <label for="a_categoria">Categoria</label>
+        <select id="a_categoria">${opciones(opcionesArticulo.categorias, '-- Sin categoria --')}</select>
+      </div>
+    </div>
+    <div class="form-row">
+      <div class="form-group">
+        <label for="a_cod_fab">Cod. fabricante</label>
+        <input type="text" id="a_cod_fab" maxlength="50">
+      </div>
+      <div class="form-group">
+        <label for="a_existencia">Existencia</label>
+        <input type="number" id="a_existencia" min="0" step="any" value="0">
+      </div>
+    </div>
+    <div class="form-row">
+      <div class="form-group">
+        <label for="a_serie">Serie/Lote</label>
+        <input type="text" id="a_serie" maxlength="100" value="-">
+      </div>
+      <div class="form-group">
+        <label for="a_vcto">Vencimiento</label>
+        <input type="date" id="a_vcto">
+      </div>
+    </div>
+    <div class="form-group">
+      <label class="checkbox-label" for="a_maneja">
+        <input type="checkbox" id="a_maneja"> Maneja serie/lote
+      </label>
+    </div>
+  `;
+
+  pendingFormAction = 'articulo';
+  pendingFormId = null;
+  document.getElementById('a_barrido').focus();
+}
+
 async function handleFormSubmit(e) {
   e.preventDefault();
   const errorDiv = document.getElementById('modalError');
   errorDiv.style.display = 'none';
 
   try {
+    if (pendingFormAction === 'articulo') {
+      const payload = {
+        barrido: document.getElementById('a_barrido').value,
+        id_alm: document.getElementById('a_alm').value,
+        codigo: document.getElementById('a_codigo').value.trim().toUpperCase(),
+        descripcion: document.getElementById('a_descripcion').value.trim(),
+        cunidad: document.getElementById('a_cunidad').value || null,
+        id_marca: document.getElementById('a_marca').value || null,
+        id_categoria: document.getElementById('a_categoria').value || null,
+        cod_fab: document.getElementById('a_cod_fab').value.trim() || null,
+        existencia: Number(document.getElementById('a_existencia').value) || 0,
+        serie_lote: document.getElementById('a_serie').value.trim() || '-',
+        vcto: document.getElementById('a_vcto').value || null,
+        maneja_serie_lote: document.getElementById('a_maneja').checked,
+      };
+
+      if (!payload.barrido) { throw new Error('El barrido es requerido'); }
+      if (!payload.id_alm) { throw new Error('El almacen es requerido'); }
+      if (!payload.codigo) { throw new Error('El codigo es requerido'); }
+      if (!payload.descripcion) { throw new Error('La descripcion es requerida'); }
+
+      console.log('[Maestra] Creating articulo:', payload);
+      await planillasService.create(payload);
+      console.log('[Maestra] Articulo created');
+      alert(`Articulo ${payload.codigo} dado de alta.`);
+      closeModal();
+      return;
+    }
+
     if (pendingFormAction === 'create') {
       const tablaSelect = document.getElementById('m_id_tabla');
       const id_tabla = tablaSelect.value === '_custom'
@@ -284,6 +422,15 @@ async function handleFormSubmit(e) {
     errorDiv.textContent = err.message;
     errorDiv.style.display = 'block';
   }
+}
+
+function esc(valor) {
+  if (valor === null || valor === undefined) return '';
+  return String(valor)
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;');
 }
 
 function debounce(fn, ms) {

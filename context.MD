@@ -288,14 +288,18 @@ El backend usa **dos clientes** Supabase por request:
 | Método | Ruta | Descripción | Roles |
 |--------|------|-------------|-------|
 | GET | `/mis-conteos` | Conteos del inventariador | inventariador |
-| GET | `/` | Listar conteos (paginado) | Autenticado |
+| GET | `/` | Listar conteos (paginado). Filtros: `?barrido=`, `?barrido_id=`, `?codigo=`, `?inventariador_id=`, `?estado_conteo=activo|desactivado`, `?search=` (codigo/ubicacion/serie). Trae `perfiles` (nombre del inventariador). Base de `#/admin/revisar-capturas`. | Autenticado |
 | GET | `/:id` | Obtener conteo | Autenticado |
 | POST | `/` | Crear conteo (captura campo) — envía `barrido`, `barrido_id`, `codigo` | inventariador, admin, superadmin |
 | POST | `/bulk` | Carga masiva (sync offline) | inventariador, admin, superadmin |
-| PUT | `/:id` | Actualizar conteo | inventariador, admin, superadmin |
+| PUT | `/:id` | Actualizar conteo. Acepta `codigo`, `cunidad`, `unidades_por_presentacion`, `ubicacion`, `conteo`, `almacen`, `marca`, `estado`, `serie_lote`, `observacion`. **Las claves ausentes no se tocan** (ver nota Zod abajo). Recalcula `conteo_base` y, si cambia el `codigo`, sincroniza `descripcion` con la maestra. | inventariador, admin, superadmin |
 | PUT | `/:id/supervisor-edit` | Edición supervisor (requiere PIN) | admin, superadmin |
 | DELETE | `/:id` | Eliminar conteo | admin, superadmin |
 | POST | `/:id/solicitar-eliminacion` | Solicitar eliminación de un conteo (queda pendiente de revisión por admin) | inventariador, admin, superadmin |
+| GET | `/solicitudes-eliminacion` | Cola de solicitudes pendientes (para `#/admin/solicitudes-eliminacion`) | superadmin, admin |
+| POST | `/:id/aprobar-eliminacion` | Resolver solicitud: `{ accion: 'eliminar' \| 'desactivar' \| 'rechazar' }` | superadmin, admin |
+| GET | `/duplicados` | Grupos de capturas duplicadas (`barrido + codigo + serie_lote + almacen + ubicacion`, solo `estado_conteo='activo'` por defecto). Parámetros: `?barrido_id=`, `?barrido=`, `?estado_conteo=`. Devuelve grupos con `filas[]`, `identicos` y `total_filas`. | superadmin, admin |
+| POST | `/acciones` | Acción directa en masa sobre capturas marcadas: `{ ids: [...hasta 200], accion: 'eliminar' \| 'desactivar' \| 'activar' }`. No pasa por la cola de solicitudes. | superadmin, admin |
 | GET | `/export` | Exportar capturas de un barrido a CSV (`?barrido_id=` o `?barrido=`). Almacén y Estado traen la descripción de la maestra. Inventariador trae el nombre, no el ID. | Autenticado |
 
 **NOTA reglas del export CSV (`GET /conteos/export`):**
@@ -303,6 +307,14 @@ El backend usa **dos clientes** Supabase por request:
 - Si existe **cualquier solicitud de eliminación pendiente** (`solicita_eliminacion = true`) el endpoint responde **409 Conflict** y no exporta nada: primero hay que revisarlas (eliminar / desactivar / rechazar).
 - Se pagina por lotes para superar el `max-rows` (1000) de Supabase REST; columnas en español, incluidas **Unidades x Presentacion** y **Conteo Base** (`conteo` y `unidades_por_presentacion` son enteros).
 - Las filas salen con `Almacen`/`Estado` de la maestra (descripción), `Inventariador` como nombre completo.
+
+**NOTA edición de capturas (`PUT /conteos/:id`) y trampa de Zod:**
+- El body usa `opcionalNullable()` = `esquema.nullable().optional()` (**opción afuera**). En Zod v3, `.optional().nullable()` (opción adentro) hace que una **clave ausente salga como `null`** en el body validado: el servicio no podría distinguir "no me enviaron este campo" de "límpialo" y un PUT que solo cambiaba el `codigo` **borraba `almacen`, `marca`, `estado` y la presentación**. Con el orden correcto, las claves ausentes no aparecen y un `null` explícito sí limpia el campo.
+- Si cambia el `codigo`, el servicio lo busca en `planillasinventario` con este orden: `barrido_id` → nombre del `barrido` → cualquier barrido. Si lo encuentra, actualiza `descripcion`; si no, **conserva la actual** y devuelve `aviso` en la respuesta.
+- Recalcula `conteo_base = conteo × unidades_por_presentacion` (factor 1 si la presentación es `UNIDAD` o no hay factor). Si la presentación es `UNIDAD`/vacía, `unidades_por_presentacion` se pone en `null`.
+- La edición de presentación/código está pensada para `#/admin/revisar-capturas`; la descripción se muestra **de solo lectura** (la escribe el backend).
+
+**NOTA alta de artículos:** `POST /api/planillas` (individual, admin/superadmin, campos: `barrido`, `id_alm`, `codigo`, `descripcion` obligatorios; `cunidad`, `id_marca`, `id_categoria`, `cod_fab`, `existencia`, `serie_lote`, `vcto`, `maneja_serie_lote` opcionales) quedó conectado al botón **"+ Nuevo Articulo"** de `#/admin/maestra`. Ojo: `planillasService.create()` **no resuelve `barrido_id`** (a diferencia de `bulkCreate`), así que la fila queda enlazada solo por el nombre del barrido.
 
 **NOTA crear conteo:** El campo `planilla_id` fue eliminado (script `auto_006`, ya aplicado en prod). Se envía `barrido` (nombre del barrido), `barrido_id` (FK al barrido), y `codigo` (código del artículo). El backend valida que la combinación barrido+codigo exista en planillasinventario. Se aceptan además `almacen`, `marca` y `estado` (opcionales).
 
@@ -443,12 +455,15 @@ inventarios/
 | `#/registro` | Registro | Guest |
 | `#/dashboard` | Dashboard | Autenticado |
 | `#/admin/usuarios` | Gestion Usuarios | superadmin, admin |
-| `#/admin/maestra` | Tabla Maestra | superadmin, admin |
+| `#/admin/maestra` | Tabla Maestra (+ alta de articulos) | superadmin, admin |
 | `#/admin/cargas` | Cargas Masivas | superadmin, admin |
 | `#/admin/barridos` | Barridos | superadmin, admin |
 | `#/admin/config-captura` | Campos Formulario Captura | superadmin, admin |
+| `#/admin/solicitudes-eliminacion` | Cola de solicitudes de borrado | superadmin, admin |
+| `#/admin/revisar-capturas` | Revisar Capturas (editar + duplicados) | superadmin, admin |
 | `#/captura` | Captura Inventario | inventariador |
 | `#/reportes` | Reportes | Todos |
+| `#/reportes-detallado` | Reporte detallado (DataTables) | Todos |
 
 ### GitHub Pages
 - **URL**: `https://itahseco.github.io/inventarios/`
@@ -480,6 +495,14 @@ inventarios/
 - El frontend debe respetar los roles: solo mostrar botones/acciones según el rol del usuario
 - Los inventariadores solo ven sus propios conteos
 - La edición de supervisor requiere PIN (header `X-Supervisor-Pin`)
+
+### Revisar Capturas (`#/admin/revisar-capturas`, `pages/admin/revisar-capturas.js`)
+- **Pestaña "Capturas"**: listado paginado de `GET /conteos` con filtros de barrido, estado (`activo` / `desactivado` / todos) y búsqueda. Columnas incluyen Presentación (con `xN`), Conteo Base, Estado (`Activo` / `Desactivado` / `Solicitud pendiente`) e Inventariador.
+- **Modal de edición** (botón ✎): solo tres campos editables → **Código**, **Presentación** y **Unidades por presentación**; la descripción es de solo lectura y se rellena sola al salir del campo de código si el artículo existe en la maestra del barrido. Muestra una previsualización del `conteo_base` resultante (`conteo × upp`). El backend es quien recalcula `conteo_base` y sincroniza `descripcion`.
+- Si la presentación de la captura no está en el catálogo `CUNIDAD`, se agrega igual al select (aviso "(no esta en el catalogo)") para no perderla sin querer al guardar.
+- **Pestaña "Duplicados"**: `GET /conteos/duplicados` agrupa por `barrido + codigo + serie_lote + almacen + ubicacion` y pinta cabeceras de grupo ("Conteos identicos" / "Conteos distintos"). Cada fila tiene checkbox; la barra superior permite **Marcar todo**, **Desactivar marcadas** y **Eliminar marcadas** (`POST /conteos/acciones`, sin pasar por la cola de solicitudes, con `confirm()` previo). También hay acciones por fila (✎, 🗑, ✓).
+- El badge de la pestaña muestra el número de grupos duplicados; se recalcula al cargar la página, al cambiar de barrido y tras cada acción.
+- Los ids se mandan en tandas de 200 (límite del endpoint). No hay sistema de toasts: se usan `alert()` / `confirm()` y los handlers viven en `window._editarConteo`, `_editarDuplicado`, `_accionIndividual`.
 
 ### Reportes (front `#/reportes`, `pages/reportes/reporte-detallado.js`)
 - Secciones en **acordeón** (`<details class="accordion-section">`): barrido, inventariadores/solicitudes y gráficos; al abrir una, se redibujan las tablas y gráficos.
@@ -616,7 +639,7 @@ Los scripts con prefijo **`auto_`** en su nombre fueron creados y ejecutados **a
 
 **Convención:** toda acción sobre la base de datos (aunque se ejecute directamente por consola) debe dejar su script `auto_*` correspondiente en `back/migrations/`.
 
-**NOTA solicitud de eliminación:** El inventariador puede solicitar la eliminación de sus propios conteos desde `#/captura` (pestaña "Mis Conteos Recientes", columna Acciones, botón 🗑). La solicitud marca `solicita_eliminacion=true` en el registro y queda pendiente de revisión por un superadmin/admin, quien deberá ejecutar el borrado físico vía `DELETE /conteos/:id`. En una fase posterior se integrará con Slack (notificación) y Trello (tarjeta).
+**NOTA solicitud de eliminación:** El inventariador puede solicitar la eliminación de sus propios conteos desde `#/captura` (pestaña "Mis Conteos Recientes", columna Acciones, botón 🗑). La solicitud marca `solicita_eliminacion=true` en el registro y queda en la cola `#/admin/solicitudes-eliminacion` (`GET /conteos/solicitudes-eliminacion`), donde un superadmin/admin la resuelve con `POST /conteos/:id/aprobar-eliminacion` (`eliminar` / `desactivar` / `rechazar`); se notifica por Slack (`services/slack.service`). Mientras haya pendientes, `GET /conteos/export` responde 409. Para acciones **directas** (sin pasar por la cola) está `#/admin/revisar-capturas` → `POST /conteos/acciones`.
 
 ### Acceso directo a la BD (psql)
 - Cliente instalado: `C:\Program Files\PostgreSQL\17\bin\psql.exe` (PostgreSQL 17.12)

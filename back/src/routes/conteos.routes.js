@@ -13,6 +13,8 @@ const {
   listConteosSchema,
   exportConteosSchema,
   aprobarEliminacionSchema,
+  duplicadosConteosSchema,
+  accionesMasivasSchema,
 } = require('../validators/conteos.schema');
 
 const router = Router();
@@ -143,6 +145,72 @@ router.get('/export', authenticateToken, validate(exportConteosSchema), conteosC
  *         description: Lista de solicitudes pendientes
  */
 router.get('/solicitudes-eliminacion', requireRole('superadmin', 'admin'), conteosController.listarSolicitudesEliminacion);
+
+/**
+ * @swagger
+ * /conteos/duplicados:
+ *   get:
+ *     tags: [Conteos]
+ *     summary: Listar capturas duplicadas (revisión de capturas)
+ *     description: |
+ *       Agrupa los conteos que comparten barrido + codigo + serie/lote +
+ *       almacen + ubicacion y devuelve solo los grupos con mas de una fila,
+ *       para que el administrador decida cuál conservar.
+ *     security:
+ *       - bearerAuth: []
+ *     parameters:
+ *       - in: query
+ *         name: barrido_id
+ *         schema: { type: integer }
+ *       - in: query
+ *         name: barrido
+ *         schema: { type: string }
+ *       - in: query
+ *         name: estado_conteo
+ *         schema: { type: string, enum: [activo, desactivado], default: activo }
+ *     responses:
+ *       200:
+ *         description: Grupos de capturas duplicadas
+ *       403:
+ *         description: Solo superadmin/admin
+ */
+router.get('/duplicados', requireRole('superadmin', 'admin'), validate(duplicadosConteosSchema), conteosController.listarDuplicados);
+
+/**
+ * @swagger
+ * /conteos/acciones:
+ *   post:
+ *     tags: [Conteos]
+ *     summary: Acciones en masa sobre capturas marcadas
+ *     description: |
+ *       Aplica una acción a varios conteos a la vez (revisión de duplicados):
+ *       - eliminar: borrado físico
+ *       - desactivar: queda para auditoría y no aparece en el export CSV
+ *       - activar: deshace un desactivado
+ *     security:
+ *       - bearerAuth: []
+ *     requestBody:
+ *       required: true
+ *       content:
+ *         application/json:
+ *           schema:
+ *             type: object
+ *             required: [ids, accion]
+ *             properties:
+ *               ids:
+ *                 type: array
+ *                 items: { type: integer }
+ *                 maxItems: 200
+ *               accion:
+ *                 type: string
+ *                 enum: [eliminar, desactivar, activar]
+ *     responses:
+ *       200:
+ *         description: Resultado de la acción
+ *       403:
+ *         description: Solo superadmin/admin
+ */
+router.post('/acciones', requireRole('superadmin', 'admin'), validate(accionesMasivasSchema), conteosController.accionesMasivas);
 
 /**
  * @swagger
