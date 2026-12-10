@@ -222,6 +222,25 @@ Si no hay conexión a SQL Server, si la función no existe, o con
   y la diferencia contra el `Conteo Base`; si tampoco existe, `No`.
   Sirve para separar "de verdad no existe" de "está en el almacén equivocado".
 
+### Fórmulas de Excel (recálculo en vivo)
+
+El reporte se guarda con **fórmulas**, no con valores fijos: si corregís a mano
+la columna `Stock a fecha` (o `Conteo Base`), se recalculan solas `Diferencia`,
+`Estado` (solo `IGUAL` ⇄ `DIFERENCIA`), `RESUMEN`, `TOTALES` y `POR_CODIGO`.
+Compatible con **Excel 2019** (sin `XLOOKUP`/`FILTER`); el libro se recalcula
+solo al abrir (~10 s) y cada edición tarda ~4-5 s.
+
+* `TOTALES` y `POR_CODIGO` usan `SUMPRODUCT` con igualdad de texto: `SUMIFS`/
+  `COUNTIFS` convertirían el criterio `100148` a número y también contarían
+  `100148.` (o leerían `0981E-00` como `981`).
+* Lo que **no** es fórmula (cruce, `Observacion`, orden, colores de fila,
+  `SIN_SISTEMA_SIN_ALMACEN`): lo escribe Python. Cambiar datos de origen exige
+  **regenerar el reporte**, lo que descarta las correcciones manuales.
+* **No agregar ni borrar filas** en las hojas de detalle: los rangos de las
+  fórmulas cubren desde la fila 2 hasta la última fila que tenía el reporte.
+
+Detalle de qué fórmula lleva cada hoja: [`docs/guia-reporte-diferencias.md`](../docs/guia-reporte-diferencias.md) §6.
+
 ## 6. Notas y casos especiales
 
 * **Almacén vacío en el conteo:** se intenta cruzar por `Codigo + Serie` si eso

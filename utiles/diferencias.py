@@ -35,6 +35,7 @@ except ImportError:
 
 try:
     from openpyxl import Workbook
+    from openpyxl.formatting.rule import CellIsRule, FormulaRule
     from openpyxl.styles import Alignment, Border, Font, PatternFill, Side
     from openpyxl.utils import get_column_letter
 except ImportError:
@@ -1259,6 +1260,173 @@ def consultar_stock_fecha_sin_alm(config, filas, sistema, log=print):
     return rellenas
 
 
+def col_de(campos, campo):
+    """Letra de columna (A, B, ...) de `campo` dentro de una lista de campos."""
+    for i, (c, _) in enumerate(campos, start=1):
+        if c == campo:
+            return get_column_letter(i)
+    return None
+
+
+def _indice_de(campos, campo):
+    """Indice (1-based) de `campo` dentro de una lista de campos."""
+    for i, (c, _) in enumerate(campos, start=1):
+        if c == campo:
+            return i
+    return None
+
+
+def rango_hoja(hoja, letra, ultima_fila):
+    """Referencia absoluta de una columna de detalle: `TODO!$E$2:$E$2036`."""
+    return "{}!${}$2:${}${}".format(hoja, letra, letra, ultima_fila)
+
+
+def formula_diferencia(fila, campos, registro):
+    """
+    Celda 'Diferencia' como FORMULA de Excel: Conteo Base - Stock a fecha.
+
+    Si se corrige el 'Stock a fecha' a mano, la diferencia se recalcula sola
+    al abrir el libro (Excel 2019: solo IF/ISNUMBER/ABS, sin funciones de
+    versiones nuevas).  Las filas que no se comparan (SIN_SISTEMA) y las que
+    aun no tienen stock se quedan con el valor estatico del reporte.
+    """
+    if registro.get("estado") == "SIN_SISTEMA":
+        return registro.get("diferencia", "")
+    if not isinstance(registro.get("base"), (int, float)):
+        return registro.get("diferencia", "")
+    base = col_de(campos, "base")
+    stock = col_de(campos, "stock_fecha")
+    if not base or not stock:
+        return registro.get("diferencia", "")
+    py = registro.get("diferencia", "")
+    # Sin stock a fecha calculado se conserva el numero del reporte (la
+    # diferencia contra la existencia actual) como respaldo.
+    respaldo = '""' if py in (None, "") else repr(py)
+    return '=IF(ISNUMBER({s}{f}),{b}{f}-{s}{f},{respaldo})'.format(
+        s=stock, b=base, f=fila, respaldo=respaldo)
+
+
+def formula_estado(fila, campos, registro):
+    """
+    Celda 'Estado' como FORMULA: IGUAL / DIFERENCIA segun la diferencia que
+    se ve en la propia fila, asi que tambien cambia si se corrige el stock.
+
+    Los estados que no dependen del stock (SIN_CONTEO, SIN_SISTEMA,
+    SIN_ALMACEN, REVISAR_DUPLICADO) quedan estaticos: los decide Python al
+    cruzar y una correccion de stock no los deberia mover.
+    """
+    if registro.get("estado") not in ("IGUAL", "DIFERENCIA"):
+        return registro.get("estado", "")
+    base = col_de(campos, "base")
+    stock = col_de(campos, "stock_fecha")
+    dif = col_de(campos, "diferencia")
+    if not (base and stock and dif):
+        return registro.get("estado", "")
+    return ('=IF(AND(ISNUMBER({b}{f}),ISNUMBER({s}{f})),'
+            'IF(ABS({d}{f})<0.000001,"IGUAL","DIFERENCIA"),'
+            '"{e}")').format(b=base, s=stock, d=dif, f=fila,
+                             e=registro.get("estado"))
+
+
+def formulas_grupo(fila, celda_grupo, campo_grupo, col_ambos,
+                   n_todo, n_conteo, letras_todo, letras_conteo):
+    """
+    Formulas de una fila agrupada (TOTALES o POR_CODIGO).
+
+    Se usa SUMPRODUCT con igualdad de texto y NO COUNTIFS/SUMIFS: Excel
+    convierte el criterio a numero si parece serlo, asi que el criterio
+    "100148" tambien contaria "100148." y "0981E-00" se leeria como 981
+    (verificado en Excel 2019), mientras que Python agrupa texto con texto.
+
+    Las sumas van como DOS argumentos de SUMPRODUCT y no multiplicando
+    arrays: la columna 'Diferencia' es una formula que devuelve "" cuando
+    la fila no se compara, y multiplicar un array con texto da #¡VALOR!
+    (SUMPRODUCT en cambio toma el texto como 0).  `(rango=criterio)` da un
+    array de VERDADERO/FALSO y `--` o `*ISNUMBER(...)` lo pasan a numeros.
+
+    `campo_grupo` es la columna por la que se agrupa ('almacen', 'serie' o
+    'codigo') y `col_ambos` la letra de la columna 'Filas con ambos' de la
+    MISMA tabla, que decide si 'Stock a fecha' y 'Diferencia' se muestran
+    (vacio cuando no hay ninguna fila con los dos datos).
+    """
+    g_t = rango_hoja("TODO", letras_todo[campo_grupo], n_todo)
+    g_c = rango_hoja("SIN_CONTEO", letras_conteo[campo_grupo], n_conteo)
+    base = rango_hoja("TODO", letras_todo["base"], n_todo)
+    stock = rango_hoja("TODO", letras_todo["stock_fecha"], n_todo)
+    dif = rango_hoja("TODO", letras_todo["diferencia"], n_todo)
+    estado = rango_hoja("TODO", letras_todo["estado"], n_todo)
+
+    def suma(rango):
+        """Suma `rango` solo donde es numero y la fila es del grupo."""
+        return "({g}={c})*ISNUMBER({r}),{r}".format(
+            g=g_t, c=celda_grupo, r=rango)
+
+    return {
+        "filas": "=SUMPRODUCT(--({g}={c}))+SUMPRODUCT(--({gc}={c}))".format(
+            g=g_t, gc=g_c, c=celda_grupo),
+        "base": "=SUMPRODUCT({})".format(suma(base)),
+        "stock_fecha": '=IF({a}{f}=0,"",SUMPRODUCT({s}))'.format(
+            a=col_ambos, f=fila, s=suma(stock)),
+        "diferencia": '=IF({a}{f}=0,"",SUMPRODUCT({s}))'.format(
+            a=col_ambos, f=fila, s=suma(dif)),
+        "ambos": "=SUMPRODUCT(({g}={c})*ISNUMBER({d}))".format(
+            g=g_t, c=celda_grupo, d=dif),
+        "sin_sistema": '=SUMPRODUCT(({g}={c})*({e}="SIN_SISTEMA"))'.format(
+            g=g_t, c=celda_grupo, e=estado),
+        "sin_conteo": "=SUMPRODUCT(--({gc}={c}))".format(gc=g_c, c=celda_grupo),
+    }
+
+
+def _valores_agrupados(tabla, columnas, fila_ini, columna_ini, col_grupo,
+                       campo_grupo, n_todo, n_conteo, letras_todo,
+                       letras_conteo, guarda_total):
+    """
+    Convierte una tabla resumida (TOTALES / POR_CODIGO) en los valores que
+    escribe `escribir_bloque`: el grupo (y Codigo/Descripcion) queda estatico
+    y las columnas numericas se escriben como formulas, de modo que si se
+    corrige un 'Stock a fecha' en las hojas de detalle la tabla se
+    recalcula sola al abrir el libro.
+
+    La ultima fila es el TOTAL: cada columna se suma con =SUM(...); con
+    `guarda_total` (POR_CODIGO) 'Stock a fecha' y 'Diferencia' quedan vacios
+    si no hubo ninguna fila con ambos datos, igual que en el resto de filas.
+    """
+    if not tabla:
+        return []
+    idx_total = next((i for i, t in enumerate(tabla)
+                      if t.get("grupo") == "TOTAL"), len(tabla) - 1)
+    # Ultima fila de datos (el TOTAL no se suma a si mismo).
+    fin_suma = fila_ini + idx_total - 1
+    letras = {k: get_column_letter(columna_ini + i)
+              for i, (k, _) in enumerate(columnas)}
+    col_ambos = letras.get("ambos", "H")
+    salida = []
+    for i, t in enumerate(tabla):
+        fila = fila_ini + i
+        es_total = i == idx_total
+        formulas = formulas_grupo(
+            fila, "${}{}".format(col_grupo, fila), campo_grupo, col_ambos,
+            n_todo, n_conteo, letras_todo, letras_conteo)
+        valores = []
+        for k, _ in columnas:
+            if k in ("grupo", "codigo", "descripcion"):
+                valores.append(t.get(k, ""))
+            elif es_total and fin_suma < fila_ini:
+                valores.append(0)
+            elif es_total:
+                letra = letras[k]
+                if guarda_total and k in ("stock_fecha", "diferencia"):
+                    valores.append('=IF({a}{f}=0,"",SUM({l}{i}:{l}{u}))'.format(
+                        a=col_ambos, f=fila, l=letra, i=fila_ini, u=fin_suma))
+                else:
+                    valores.append("=SUM({l}{i}:{l}{u})".format(
+                        l=letra, i=fila_ini, u=fin_suma))
+            else:
+                valores.append(formulas.get(k, t.get(k, "")))
+        salida.append(valores)
+    return salida
+
+
 def escribir_bloque(hoja, fila_titulo, titulo, encabezados, filas,
                     cabecera_fill, cabecera_font, borde, resaltar_ultima=False,
                     columna=1):
@@ -1293,6 +1461,33 @@ def escribir_excel(resultados, tabla, ruta, meta, totales_almacen, totales_serie
     cabecera_fill = PatternFill("solid", fgColor="1F4E79")
     cabecera_font = Font(color="FFFFFF", bold=True)
 
+    # Filas de cada hoja de detalle.  RESUMEN, TOTALES y POR_CODIGO son
+    # formulas que apuntan a estas hojas, asi que se calculan primero.
+    hojas = [
+        ("DIFERENCIAS", CAMPOS,
+         [r for r in resultados if r["estado"] in ("DIFERENCIA", "REVISAR_DUPLICADO", "SIN_ALMACEN")],
+         lambda r: -r["_delta_abs"]),
+        ("SIN_SISTEMA", CAMPOS,
+         [r for r in resultados if r["estado"] == "SIN_SISTEMA"],
+         lambda r: r["codigo"]),
+        # Unica hoja con la columna Existencia (stock pendiente de regularizar).
+        ("SIN_CONTEO", CAMPOS_SIN_CONTEO,
+         [r for r in resultados if r["estado"] == "SIN_CONTEO"],
+         lambda r: r["codigo"]),
+        ("TODO", CAMPOS,
+         [r for r in resultados if isinstance(r.get("base"), (int, float))],
+         lambda r: (ESTADOS.index(r["estado"]) if r["estado"] in ESTADOS else 99, r["codigo"])),
+    ]
+    # Ultima fila de datos de las dos hojas que alimentan las formulas.
+    n_todo = len(hojas[3][2]) + 1
+    n_conteo = len(hojas[2][2]) + 1
+    letras_todo = {c: col_de(CAMPOS, c) for c in
+                   ("codigo", "serie", "almacen", "base", "stock_fecha",
+                    "diferencia", "estado")}
+    letras_conteo = {c: col_de(CAMPOS_SIN_CONTEO, c) for c in
+                     ("codigo", "serie", "almacen", "base", "stock_fecha",
+                      "diferencia", "estado")}
+
     # ---- Hoja RESUMEN ----
     ws = wb.active
     ws.title = "RESUMEN"
@@ -1312,11 +1507,23 @@ def escribir_excel(resultados, tabla, ruta, meta, totales_almacen, totales_serie
     ws.cell(row=fila, column=3, value="Suma diferencia").font = cabecera_font
     ws.cell(row=fila, column=3).fill = cabecera_fill
     fila += 1
+    # Conteos y suma de diferencias como formulas: si una fila cambia de
+    # IGUAL a DIFERENCIA al corregir un 'Stock a fecha', el RESUMEN se
+    # actualiza solo al abrir el libro.
+    est_todo = rango_hoja("TODO", letras_todo["estado"], n_todo)
+    est_conteo = rango_hoja("SIN_CONTEO", letras_conteo["estado"], n_conteo)
+    dif_todo = rango_hoja("TODO", letras_todo["diferencia"], n_todo)
     for estado in ESTADOS:
         c = tabla.get(estado, {"n": 0, "delta": 0.0})
         ws.cell(row=fila, column=1, value=estado)
-        ws.cell(row=fila, column=2, value=c["n"])
-        ws.cell(row=fila, column=3, value=num_bonito(c["delta"]) if estado == "DIFERENCIA" else "")
+        ws.cell(row=fila, column=2,
+                value="=COUNTIFS({},$A{})+COUNTIFS({},$A{})".format(
+                    est_todo, fila, est_conteo, fila))
+        if estado == "DIFERENCIA":
+            ws.cell(row=fila, column=3,
+                    value="=SUMIFS({},{},$A{})".format(dif_todo, est_todo, fila))
+        else:
+            ws.cell(row=fila, column=3, value="")
         fondo, texto = COLORES.get(estado, ("FFFFFF", "000000"))
         ws.cell(row=fila, column=1).fill = PatternFill("solid", fgColor=fondo)
         ws.cell(row=fila, column=1).font = Font(color=texto, bold=True)
@@ -1334,22 +1541,33 @@ def escribir_excel(resultados, tabla, ruta, meta, totales_almacen, totales_serie
                 "al inicio del dia de cada captura (dbo.fn_stock_articulo) y 'Diferencia' = "
                 "Conteo Base - Stock a fecha fila por fila, sumada solo sobre las filas con "
                 "ambos datos ('Filas con ambos'), por eso las tres columnas no siempre "
-                "cierran. En la tabla por serie/lote van primero Codigo y Descripcion y no "
+                "cierran. Las columnas de numero son FORMULAS sobre las hojas de detalle: si "
+                "corriges un 'Stock a fecha' a mano, este resumen se recalcula al abrirlo en "
+                "Excel. En la tabla por serie/lote van primero Codigo y Descripcion y no "
                 "se consideran las filas sin serie ('-').")
     ws["A2"].font = Font(italic=True, color="595959")
 
     # La tabla por serie/lote empieza en la columna A (Codigo, Descripcion,
     # Grupo, ...); la de almacen empieza en la columna C para que su 'Grupo'
-    # quede alineado con el de la otra tabla (A y B quedan vacias).
+    # quede alineado con el de la otra tabla (A y B quedan vacias).  En ambas
+    # el grupo cae en la columna C: de ahi salen las referencias $C de las
+    # formulas.  Los datos empiezan dos filas debajo del titulo (6 y, tras la
+    # primera tabla, fila + 2).
     encabezados_serie = [e for _, e in COLUMNAS_TOTALES_SERIE]
+    valores_serie = _valores_agrupados(
+        totales_serie, COLUMNAS_TOTALES_SERIE, 6, 1, "C", "serie",
+        n_todo, n_conteo, letras_todo, letras_conteo, guarda_total=False)
     fila = escribir_bloque(
         ws, 4, "POR SERIE / LOTE  (sin series '-')", encabezados_serie,
-        [[t.get(c, "") for c, _ in COLUMNAS_TOTALES_SERIE] for t in totales_serie],
+        valores_serie,
         cabecera_fill, cabecera_font, borde, resaltar_ultima=True)
     encabezados_tot = [e for _, e in COLUMNAS_TOTALES]
+    valores_alm = _valores_agrupados(
+        totales_almacen, COLUMNAS_TOTALES, fila + 2, 3, "C", "almacen",
+        n_todo, n_conteo, letras_todo, letras_conteo, guarda_total=False)
     escribir_bloque(
         ws, fila, "POR ALMACEN", encabezados_tot,
-        [[t.get(c, "") for c, _ in COLUMNAS_TOTALES] for t in totales_almacen],
+        valores_alm,
         cabecera_fill, cabecera_font, borde, resaltar_ultima=True, columna=3)
 
     anchos_tot = {"Codigo": 24, "Descripcion": 52, "Grupo": 34, "Filas": 8,
@@ -1372,27 +1590,38 @@ def escribir_excel(resultados, tabla, ruta, meta, totales_almacen, totales_serie
                 "'Stock a fecha' es el stock calculado al dia de cada captura "
                 "(dbo.fn_stock_articulo); 'Diferencia' = Conteo Base - Stock a fecha fila "
                 "por fila, sumada solo sobre las filas con ambos datos ('Filas con ambos'), "
-                "por eso las tres columnas no siempre cierran. Las series sin conteo se "
-                "muestran pero no aportan diferencia.")
+                "por eso las tres columnas no siempre cierran. Las columnas de numero son "
+                "FORMULAS sobre las hojas de detalle: si corriges un 'Stock a fecha' a mano "
+                "se recalculan al abrirlo en Excel. Las series sin conteo se muestran pero "
+                "no aportan diferencia.")
     ws["A2"].font = Font(italic=True, color="595959")
 
     encabezados_cod = [e for _, e in COLUMNAS_CODIGO]
+    valores_cod = _valores_agrupados(
+        totales_codigo, COLUMNAS_CODIGO, 6, 1, "A", "codigo",
+        n_todo, n_conteo, letras_todo, letras_conteo, guarda_total=True)
     escribir_bloque(
         ws, 4, "POR CODIGO DE PRODUCTO", encabezados_cod,
-        [[t[c] for c, _ in COLUMNAS_CODIGO] for t in totales_codigo],
+        valores_cod,
         cabecera_fill, cabecera_font, borde, resaltar_ultima=True)
 
-    # Diferencia en verde (0) / rojo (!= 0); se salta el TOTAL (ultima fila)
+    # Diferencia en verde (0) / rojo (!= 0) con formato condicional, para que
+    # el color siga a la formula; se salta el TOTAL (ultima fila).
     col_dif = encabezados_cod.index("Diferencia") + 1
-    for fila_idx in range(6, ws.max_row):
-        celda = ws.cell(row=fila_idx, column=col_dif)
-        if isinstance(celda.value, (int, float)):
-            if abs(celda.value) < 1e-9:
-                celda.fill = PatternFill("solid", fgColor="C6EFCE")
-                celda.font = Font(color="006100", bold=True)
-            else:
-                celda.fill = PatternFill("solid", fgColor="FFC7CE")
-                celda.font = Font(color="9C0006", bold=True)
+    letra_dif = get_column_letter(col_dif)
+    if ws.max_row > 6:
+        rango_dif = "{0}6:{0}{1}".format(letra_dif, ws.max_row - 1)
+        ancla = "{0}6".format(letra_dif)
+        ws.conditional_formatting.add(rango_dif, FormulaRule(
+            formula=["AND(ISNUMBER({0}),ABS({0})<0.000001)".format(ancla)],
+            fill=PatternFill(start_color="C6EFCE", end_color="C6EFCE",
+                             fill_type="solid"),
+            font=Font(color="006100", bold=True)))
+        ws.conditional_formatting.add(rango_dif, FormulaRule(
+            formula=["AND(ISNUMBER({0}),ABS({0})>=0.000001)".format(ancla)],
+            fill=PatternFill(start_color="FFC7CE", end_color="FFC7CE",
+                             fill_type="solid"),
+            font=Font(color="9C0006", bold=True)))
 
     anchos_cod = {"Codigo": 22, "Descripcion": 52, "Filas": 8, "Conteo Base": 14,
                   "Stock a fecha": 15, "Diferencia": 14, "Filas con ambos": 17,
@@ -1406,23 +1635,8 @@ def escribir_excel(resultados, tabla, ruta, meta, totales_almacen, totales_serie
 
     # ---- Hojas de detalle ----
     # 'TODO' solo muestra lo que tiene Conteo Base: los SIN_CONTEO (en el
-    # sistema, sin captura) se quedan en su propia hoja.
-    hojas = [
-        ("DIFERENCIAS", CAMPOS,
-         [r for r in resultados if r["estado"] in ("DIFERENCIA", "REVISAR_DUPLICADO", "SIN_ALMACEN")],
-         lambda r: -r["_delta_abs"]),
-        ("SIN_SISTEMA", CAMPOS,
-         [r for r in resultados if r["estado"] == "SIN_SISTEMA"],
-         lambda r: r["codigo"]),
-        # Unica hoja con la columna Existencia (stock pendiente de regularizar).
-        ("SIN_CONTEO", CAMPOS_SIN_CONTEO,
-         [r for r in resultados if r["estado"] == "SIN_CONTEO"],
-         lambda r: r["codigo"]),
-        ("TODO", CAMPOS,
-         [r for r in resultados if isinstance(r.get("base"), (int, float))],
-         lambda r: (ESTADOS.index(r["estado"]) if r["estado"] in ESTADOS else 99, r["codigo"])),
-    ]
-
+    # sistema, sin captura) se quedan en su propia hoja.  Las columnas
+    # 'Diferencia' y 'Estado' se escriben como formulas (ver arriba).
     for nombre, campos, filas, orden in hojas:
         hoja = wb.create_sheet(nombre)
         hoja.append([encabezado for _, encabezado in campos])
@@ -1433,18 +1647,39 @@ def escribir_excel(resultados, tabla, ruta, meta, totales_almacen, totales_serie
             celda.alignment = Alignment(horizontal="center", vertical="center")
             celda.border = borde
 
-        for registro in sorted(filas, key=orden):
-            hoja.append([registro.get(campo, "") for campo, _ in campos])
+        filas_ordenadas = sorted(filas, key=orden)
+        for i, registro in enumerate(filas_ordenadas):
+            fila_idx = 2 + i
+            valores = []
+            for campo, _ in campos:
+                valor = registro.get(campo, "")
+                if campo == "diferencia":
+                    valor = formula_diferencia(fila_idx, campos, registro)
+                elif campo == "estado":
+                    valor = formula_estado(fila_idx, campos, registro)
+                valores.append(valor)
+            hoja.append(valores)
 
-        # Colores por estado
-        col_estado = [c for c, (campo, _) in enumerate(campos, start=1) if campo == "estado"][0]
-        for fila_idx in range(2, hoja.max_row + 1):
+        # Colores por estado: el relleno estatico pinta el estado que trae
+        # el reporte y el formato condicional lo sigue si la formula cambia.
+        col_estado = _indice_de(campos, "estado")
+        for i, registro in enumerate(filas_ordenadas):
+            fila_idx = 2 + i
+            fondo, texto = COLORES.get(registro.get("estado"), ("FFFFFF", "000000"))
             celda = hoja.cell(row=fila_idx, column=col_estado)
-            fondo, texto = COLORES.get(celda.value, ("FFFFFF", "000000"))
             celda.fill = PatternFill("solid", fgColor=fondo)
             celda.font = Font(color=texto, bold=True)
             for col_idx in range(1, len(campos) + 1):
                 hoja.cell(row=fila_idx, column=col_idx).border = borde
+
+        letra_estado = get_column_letter(col_estado)
+        rango_estado = "{0}2:{0}{1}".format(letra_estado, hoja.max_row)
+        for estado, (fondo, texto) in COLORES.items():
+            hoja.conditional_formatting.add(rango_estado, CellIsRule(
+                operator="equal", formula=['"{}"'.format(estado)],
+                fill=PatternFill(start_color=fondo, end_color=fondo,
+                                 fill_type="solid"),
+                font=Font(color=texto, bold=True)))
 
         # Anchos
         anchos = {
@@ -1470,13 +1705,29 @@ def escribir_excel(resultados, tabla, ruta, meta, totales_almacen, totales_serie
     hoja["A1"].font = Font(size=13, bold=True, color="1F4E79")
     hoja["A2"] = ("'Diferencia' = Conteo Base - Stock a fecha en los almacenes donde el "
                   "sistema si tiene el articulo (cuando se calculo; si la fila no tiene "
-                  "fecha o no se pudo consultar, queda vacia).")
+                  "fecha o no se pudo consultar, queda vacia). Es una formula: si corriges "
+                  "el 'Stock a fecha' se recalcula al abrir el libro en Excel.")
     hoja["A2"].font = Font(italic=True, color="595959")
     encabezados_sin_alm = [e for _, e in COLUMNAS_SIN_ALM]
+    # Los datos empiezan en la fila 5 (titulo 3, encabezados 4).
+    col_base_sla = col_de(COLUMNAS_SIN_ALM, "base")
+    col_stock_sla = col_de(COLUMNAS_SIN_ALM, "stock_fecha")
+    valores_sin_alm = []
+    for i, r in enumerate(sin_sistema_sin_alm):
+        fila_idx = 5 + i
+        valores = []
+        for c, _ in COLUMNAS_SIN_ALM:
+            valor = r.get(c, "")
+            if c == "diferencia":
+                valor = ('=IF(AND(ISNUMBER({b}{f}),ISNUMBER({s}{f})),'
+                         '{b}{f}-{s}{f},"")').format(
+                    b=col_base_sla, s=col_stock_sla, f=fila_idx)
+            valores.append(valor)
+        valores_sin_alm.append(valores)
     escribir_bloque(
         hoja, 3, "Se busca por Codigo + Serie/Lote en cualquier almacen",
         encabezados_sin_alm,
-        [[r[c] for c, _ in COLUMNAS_SIN_ALM] for r in sin_sistema_sin_alm],
+        valores_sin_alm,
         cabecera_fill, cabecera_font, borde)
 
     col_existe = encabezados_sin_alm.index("Existe en sistema") + 1
@@ -1503,6 +1754,12 @@ def escribir_excel(resultados, tabla, ruta, meta, totales_almacen, totales_serie
         hoja.auto_filter.ref = "A4:{}{}".format(
             get_column_letter(len(encabezados_sin_alm)), hoja.max_row)
 
+    # openpyxl escribe las formulas sin valor calculado: se pide a Excel que
+    # recalcule todo al abrir (necesario tambien para LibreOffice).
+    try:
+        wb.calculation.fullCalcOnLoad = True
+    except AttributeError:
+        pass
     wb.save(ruta)
 
 

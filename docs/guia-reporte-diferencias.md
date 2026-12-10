@@ -261,7 +261,57 @@ ignorando el almacén**.
 
 ---
 
-## 6. Resumen de criterios de exclusión
+## 6. Fórmulas de Excel: qué se recalcula solo
+
+El reporte no es una foto fija: las celdas de **Diferencia**, **Estado**,
+**TOTALES**, **POR_CODIGO** y **RESUMEN** son **fórmulas de Excel**, así que si
+corregís a mano la columna `Stock a fecha` (o `Conteo Base`) todo el libro se
+recalcula solo. Se usa **Excel 2019** como mínimo: solo `IF`, `AND`, `ABS`,
+`ISNUMBER`, `COUNTIFS`, `SUMIFS` y `SUMPRODUCT` — nada de `XLOOKUP`, `FILTER`
+ni funciones de Office 365.
+
+| Hoja | Qué es fórmula | Qué se recalcula |
+|---|---|---|
+| `DIFERENCIAS`, `SIN_SISTEMA`, `SIN_CONTEO`, `TODO`, `SIN_SISTEMA_SIN_ALMACEN` | `Diferencia` y `Estado` | `Diferencia = Conteo Base − Stock a fecha`; `Estado` pasa de `IGUAL` a `DIFERENCIA` y viceversa |
+| `RESUMEN` | Conteo por estado y suma de diferencias | Los 6 estados y la suma de la fila `DIFERENCIA` |
+| `TOTALES` | Las 7 columnas numéricas de cada tabla (y su fila `TOTAL`) | Sumas por serie/lote y por almacén |
+| `POR_CODIGO` | Las 7 columnas numéricas (y su fila `TOTAL`) | Sumas por código de producto |
+| Cómo se generó | — | Todo lo demás (cruce, `Observacion`, orden, colores de fila) lo escribe Python y **no** se recalcula |
+
+Detalle de las fórmulas:
+
+* **`Diferencia`** = `SI(ES.NUMERO(Stock); Base − Stock; <valor calculado por Python>)`.
+  Cuando la fila no tiene los dos datos, la fórmula devuelve el valor estático que
+  escribió Python (vacío en `SIN_CONTEO`, `SIN_ALMACEN`, `SIN_SISTEMA`).
+* **`Estado`** = solo cambia entre `IGUAL` y `DIFERENCIA`
+  (`SI(Y(ES.NUMERO(Base); ES.NUMERO(Stock)); SI(ABS(Dif)<0,000001;"IGUAL";
+  "DIFERENCIA"); <estado de Python>)`). `REVISAR_DUPLICADO`, `SIN_SISTEMA`,
+  `SIN_CONTEO` y `SIN_ALMACEN` **no se tocan**: son decisiones de Python que una
+  corrección de stock no cambia.
+* **`RESUMEN`** = `COUNTIFS`/`SUMIFS` por estado sobre `TODO` y `SIN_CONTEO`.
+* **`TOTALES` y `POR_CODIGO`** = `SUMPRODUCT` con igualdad de texto. No se usa
+  `SUMIFS`/`COUNTIFS` acá porque **Excel convierte el criterio a número si parece
+  serlo**: el criterio `100148` también contaría `100148.` y `0981E-00` se
+  leería como `981` (verificado en Excel 2019), mientras que Python agrupa
+  texto con texto. `SUMPRODUCT` con **dos argumentos** toma las celdas de texto
+  como `0` en vez de devolver `#¡VALOR!`.
+* La fila `TOTAL` es `=SUMA(<la columna de arriba>)`: no se incluye a sí misma.
+* El archivo se guarda con `fullCalcOnLoad`, así que **Excel recalcula al abrirlo**
+  (tarda ~10 s la primera vez; una edición posterior tarda ~4-5 s).
+
+Reglas para no romper las fórmulas:
+
+* **No agregar ni borrar filas** en las hojas de detalle: los rangos van de la
+  fila 2 a la última fila que tenía el reporte. Filtrar, ordenar o editar celdas
+  está bien.
+* **`SIN_SISTEMA_SIN_ALMACEN`** y las columnas `Observacion`, `Ubicaciones`,
+  `Inventariadores`, `Fecha conteo`, `Mov. posterior` son **estáticas**: si
+  cambiás datos de origen hay que **regenerar el reporte** (§9), lo que
+  descarta las correcciones manuales de `Stock a fecha`.
+
+---
+
+## 7. Resumen de criterios de exclusión
 
 | Qué | Dónde | Criterio |
 |---|---|---|
@@ -274,7 +324,7 @@ ignorando el almacén**.
 
 ---
 
-## 7. Ejemplo de lectura (reporte del 2026-12-09)
+## 8. Ejemplo de lectura (reporte del 2026-12-09)
 
 | Concepto | Valor |
 |---|---|
@@ -296,7 +346,7 @@ Conteo 18,000  |  Conteo Base 18,000  |  Stock a fecha 9  |  Diferencia +17,991
 
 ---
 
-## 8. Regenerar el reporte
+## 9. Regenerar el reporte
 
 ```powershell
 python utiles\diferencias.py utiles\conteos.csv -o utiles\reporte_diferencias.xlsx
