@@ -18,7 +18,7 @@ CSV de conteos (app)  +  EXEC QINVENTARIO_MINIMO (SQL Server LAN)
 | Fuente | Qué aporta | Criterio |
 |---|---|---|
 | **CSV de conteos** (app) | Lo que se **contó en campo**: código, serie/lote, almacén, conteo, presentación, fecha, inventariador | Solo registros **activos**; la app no lo descarga si hay solicitudes de eliminación pendientes (409) |
-| **`EXEC QINVENTARIO_MINIMO`** (RSFACCAR) | Lo que **dice el sistema**: `CODIGO, SERIE_LOTE, ALMACEN, EXISTENCIA` | Se ejecuta completo; si una clave aparece repetida con existencias distintas se queda con la **mayor** y se marca como inconsistente |
+| **`EXEC QINVENTARIO_MINIMO`** (RSFACCAR) | Lo que **dice el sistema**: `CODIGO, DESCRIPCION, SERIE_LOTE, ALMACEN, EXISTENCIA` | Se ejecuta completo; si una clave aparece repetida con existencias distintas se queda con la **mayor** y se marca como inconsistente |
 | **`dbo.fn_stock_articulo`** | El **stock al inicio del día en que se contó** (base para la diferencia) | Se consulta por cada clave que tiene fecha de captura y almacén mapeable |
 
 **Clave de cruce:** `Codigo + Serie/Lote + Almacen`, con normalización (mayúsculas,
@@ -117,7 +117,7 @@ Aplica a `DIFERENCIAS`, `SIN_SISTEMA`, `SIN_CONTEO` y `TODO`:
 
 | Columna | De dónde sale / criterio |
 |---|---|
-| `Codigo`, `Descripcion`, `Marca` | Del CSV de conteos. En `SIN_CONTEO` vienen del sistema, que **no trae descripción ni marca**: quedan vacías |
+| `Codigo`, `Descripcion`, `Marca` | Del CSV de conteos. En `SIN_CONTEO` vienen del sistema: `Descripcion` la recupera el reporte (columna `DESCRIPCION` del SP; si el volcado del exec es viejo, desde la maestra `AL0007ARTI` y en último caso desde el CSV). `Marca` no la trae el sistema: se completa con la marca capturada para ese código en otra serie/almacén |
 | `Serie/Lote` | Del CSV; `-` cuando el artículo no maneja serie/lote |
 | `Almacen` | Del CSV, normalizado a descripción; `(vacio)` si no venía |
 | `Presentacion` | Presentaciones del grupo unidas con ` / ` |
@@ -237,7 +237,11 @@ Filas con estado `SIN_CONTEO` (en el sistema, sin captura), ordenadas por códig
   regularizar.
 * `Conteo`, `Conteo Base`, `Fecha conteo`, `Stock a fecha` y `Diferencia` quedan
   **vacías** (no hay captura).
-* `Descripcion` y `Marca` vacías: el sistema no las trae.
+* `Descripcion` se recupera del sistema (columna `DESCRIPCION` del SP; con
+  volcados viejos del exec, de la maestra `AL0007ARTI`). `Marca` no la trae el
+  sistema: se toma de la marca capturada para ese código en otra serie/almacén;
+  si el código no aparece en ninguna parte, queda vacía (dato inexistente, no
+  se inventa).
 
 ### `TODO`
 

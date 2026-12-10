@@ -120,7 +120,9 @@ python utiles\diferencias.py conteos.csv -o C:\reportes\diferencias.xlsx
 
 * El CSV de conteos ya trae las tres columnas (`Serie/Lote` con `-` cuando no hay,
   `Almacen` como descripción).
-* El exec trae `CODIGO, SERIE_LOTE, ALMACEN, EXISTENCIA`.
+* El exec trae `CODIGO, DESCRIPCION, SERIE_LOTE, ALMACEN, EXISTENCIA`
+  (la descripción se agregó al SP el 2026-12-10; con volcados viejos del exec
+  el reporte la recupera de la maestra `AL0007ARTI`).
 * Se normaliza: mayúsculas, espacios colapsados (el maestro trae dobles espacios),
   ceros a la izquierda de la serie, y `0001 ↔ ALMACEN PRINCIPAL`.
 
@@ -214,7 +216,9 @@ Si no hay conexión a SQL Server, si la función no existe, o con
 * `DIFERENCIAS` — `DIFERENCIA` + `REVISAR_DUPLICADO` + `SIN_ALMACEN`, de mayor a menor diferencia.
 * `SIN_SISTEMA` — contado, no está en el sistema.
 * `SIN_CONTEO` — en el sistema, sin conteo aún. **Única hoja con `Existencia`**
-  (el stock actual que queda por regularizar).
+  (el stock actual que queda por regularizar). `Descripcion` viene del sistema
+  (columna `DESCRIPCION` del SP; con volcados viejos, de `AL0007ARTI`) y
+  `Marca` de la marca capturada para ese código en otra serie/almacén.
 * `TODO` — el cruce completo, **solo con las filas que tienen `Conteo Base`**
   (los `SIN_CONTEO` se quedan en su hoja).
 * `SIN_SISTEMA_SIN_ALMACEN` — re-chequeo de todos los `SIN_SISTEMA` cruzados

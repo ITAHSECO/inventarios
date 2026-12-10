@@ -439,7 +439,7 @@ inventarios/
     ├── dist/                     # Ejecutable generado (gitignore, NUNCA se commitea)
     ├── exportar_planilla.py      # Exporta inventario SQL Server 2014 → CSV para carga masiva
     ├── fn_stock_articulo.sql     # Función dbo.fn_stock_articulo (creada en RSFACCAR)
-    ├── mejoras_qinventario_minimo.sql  # Mejoras propuestas al SP, SIN APLICAR
+    ├── mejoras_qinventario_minimo.sql  # Mejoras al SP QINVENTARIO_MINIMO (APLICADAS 2026-12-10; alta del almacén 1001 pendiente)
     ├── LEEME_diferencias.md      # Documentación del reporte de diferencias
     ├── conteos.csv               # CSV exportado de la app (entrada del reporte)
     ├── reporte_diferencias.xlsx  # Reporte generado
@@ -673,6 +673,7 @@ Verificado y corregido directamente contra la BD:
 
 - **Entrada:** el CSV exportado de la app (`utiles/conteos.csv`).
 - **Pipeline:** `QINVENTARIO_MINIMO` → agrupa conteos → cruce por **`Codigo + Serie/Lote + Almacen`** → `dbo.fn_stock_articulo` por cada clave con fecha → hojas Excel.
+- **Descripción de `SIN_CONTEO`:** el SP devuelve `DESCRIPCION` (mejora aplicada 2026-12-10) y el reporte la usa directo en el cruce; si el volcado del exec es viejo y no la trae, se completa con la maestra `AL0007ARTI` y en último término con el CSV de conteos. `Marca` no la trae el sistema: se toma de la marca capturada para ese código en otra serie/almacén. 10 códigos no existen en ninguna maestra (ni en la de la app): quedan vacíos.
 - **La diferencia es SIEMPRE `Conteo Base − Stock a fecha`** (stock al inicio del día de la captura). La `EXISTENCIA` actual **no entra en ningún cálculo** y solo se muestra en la hoja `SIN_CONTEO` (artículos con stock pendiente de regularizar).
 - **Estados:** `IGUAL`, `DIFERENCIA`, `REVISAR_DUPLICADO`, `SIN_SISTEMA`, `SIN_CONTEO`, `SIN_ALMACEN`.
 - **Hojas:** `RESUMEN`, `TOTALES`, `POR_CODIGO`, `DIFERENCIAS`, `SIN_SISTEMA`, `SIN_CONTEO`, `TODO`, `SIN_SISTEMA_SIN_ALMACEN`, y el volcado del CSV: `CSV`, `CSV_CON_STOCK`, `CSV_POR_ALMACEN`, `CSV_POR_CODIGO`.
@@ -696,7 +697,7 @@ Verificado y corregido directamente contra la BD:
 
 ### 15.5 Mejoras propuestas — NO aplicadas
 
-- `utiles/mejoras_qinventario_minimo.sql`: mejoras al SP `QINVENTARIO_MINIMO`, **entregadas pero sin aplicar** (esperan visto bueno).
+- `utiles/mejoras_qinventario_minimo.sql`: mejoras al SP `QINVENTARIO_MINIMO`. **El ALTER quedó APLICADO el 2026-12-10** por el usuario (agrega `DESCRIPCION` y `MANEJA_SERIE_LOTE`, los fallbacks 1b/1c que hacían visibles artículos con saldo en la tabla "equivocada" — el SP pasó de 3.999 a 4.022 filas — y el filtro `@IncluirSinSaldo`). **Sigue sin aplicarse** la sección 3: el `INSERT` del almacén `1001` en `AL0007ALMA` (requiere confirmar el nombre real).
 
 ### 15.6 Archivos de usuario (no editar a mano)
 

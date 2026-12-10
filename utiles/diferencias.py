@@ -314,6 +314,83 @@ def ejecutar_sp(config, log=print):
     return filas
 
 
+def consultar_descripciones(config, log=print):
+    """
+    Descripciones de la maestra de articulos (AL0007ARTI), solo lectura.
+
+    Devuelve {codigo_normalizado: descripcion}.  El exec del sistema no trae
+    descripcion, por lo que las filas SIN_CONTEO salen sin ella; con esta
+    consulta se recuperan (100% de los codigos del sistema, verificado).
+
+    Si no hay conexion o la tabla no existe devuelve {} (no corta el reporte).
+    """
+    if (pyodbc is None or not config.get("SQL_SERVER")
+            or not config.get("SQL_DATABASE")):
+        return {}
+    try:
+        conn = _conexion(config)
+        cursor = conn.cursor()
+        cursor.execute(
+            "SELECT RTRIM(AR_CCODIGO), RTRIM(AR_CDESCRI) FROM AL0007ARTI")
+        mapa = {}
+        for codigo, descri in cursor.fetchall():
+            k = norm_texto(codigo)
+            if k and descri and k not in mapa:
+                mapa[k] = descri.strip()
+        conn.close()
+        return mapa
+    except pyodbc.Error as e:
+        log("Sin descripcion de AL0007ARTI ({}): las filas SIN_CONTEO quedan "
+            "sin descripcion.".format(e))
+        return {}
+
+
+def completar_descripciones(resultados, filas_conteo, config, log=print):
+    """
+    Rellena 'descripcion' (y 'marca') de las filas que salen vacias, sobre
+    todo SIN_CONTEO: el exec del sistema no trae esas columnas.
+
+    Orden: primero la maestra AL0007ARTI (descripcion del sistema) y, para lo
+    que falte, lo capturado en el CSV de conteos (descripcion y marca que
+    registro el inventariador para ese codigo en otra serie/almacen).
+
+    Devuelve (con_maestra, con_conteo, sin_descripcion).
+    """
+    mapa_conteo = {}
+    for f in filas_conteo:
+        k = norm_texto(f.get("codigo"))
+        if not k or k in mapa_conteo:
+            continue
+        mapa_conteo[k] = ((f.get("descripcion") or "").strip(),
+                          (f.get("marca") or "").strip())
+
+    mapa_arti = consultar_descripciones(config, log=log)
+
+    maestra = conteo = sin = 0
+    for r in resultados:
+        if not r.get("descripcion"):
+            k = norm_texto(r.get("codigo"))
+            descri_arti = mapa_arti.get(k)
+            descri_csv, marca_csv = mapa_conteo.get(k, ("", ""))
+            if descri_arti:
+                r["descripcion"] = descri_arti
+                maestra += 1
+            elif descri_csv:
+                r["descripcion"] = descri_csv
+                conteo += 1
+            else:
+                sin += 1
+        if not r.get("marca"):
+            k = norm_texto(r.get("codigo"))
+            marca_csv = mapa_conteo.get(k, ("", ""))[1]
+            if marca_csv:
+                r["marca"] = marca_csv
+
+    log("Descripciones completadas: {} de AL0007ARTI, {} del CSV de conteos; "
+        "{} fila(s) sin descripcion.".format(maestra, conteo, sin))
+    return maestra, conteo, sin
+
+
 def leer_sistema_csv(ruta, log=print):
     """Lee un volcado manual del exec con columnas CODIGO,SERIE_LOTE,ALMACEN,EXISTENCIA."""
     with open(ruta, "r", encoding="utf-8-sig", newline="") as f:
@@ -416,8 +493,10 @@ def agrupar_sistema(filas):
     Devuelve (sistema, advertencias).
 
     sistema[clave] = {'existencia', 'codigo', 'serie', 'serie_raw', 'almacen',
-                      'inconsistente'}; si el sistema repite una clave con
-    existencias distintas se queda con la mayor y se marca 'inconsistente'.
+                      'descripcion', 'inconsiste'}; si el sistema repite una
+    clave con existencias distintas se queda con la mayor y se marca
+    'inconsistente'.  'descripcion' viene del SP (si el volcado es viejo y no
+    la trae, queda vacia y el post-proceso la completa por otra via).
     """
     sistema = {}
     advertencias = []
@@ -426,6 +505,7 @@ def agrupar_sistema(filas):
         serie = fila.get("SERIE_LOTE")
         almacen = fila.get("ALMACEN")
         existencia = parse_numero(fila.get("EXISTENCIA"))
+        descripcion = (fila.get("DESCRIPCION") or "").strip()
         k = clave(codigo, serie, almacen)
         if k in sistema:
             previa = sistema[k]["existencia"]
@@ -437,6 +517,8 @@ def agrupar_sistema(filas):
                     "{}: existencia inconsistente en el sistema ({} vs {})".format(
                         k, num_bonito(previa), num_bonito(existencia))
                 )
+            if descripcion and not sistema[k]["descripcion"]:
+                sistema[k]["descripcion"] = descripcion
             continue
         sistema[k] = {
             "existencia": existencia,
@@ -444,6 +526,7 @@ def agrupar_sistema(filas):
             "serie": norm_serie(serie),
             "serie_raw": "" if serie is None else str(serie).strip(),
             "almacen": norm_almacen(almacen),
+            "descripcion": descripcion,
             "inconsistente": False,
         }
     return sistema, advertencias
@@ -653,7 +736,7 @@ def cruzar(grupos_conteo, sistema, idx_codigo_serie=None):
         partes = k.split("|")
         resultados.append({
             "codigo": partes[0],
-            "descripcion": "",
+            "descripcion": reg.get("descripcion") or "",
             "marca": "",
             "serie": reg["serie_raw"] or "-",
             "almacen": reg["almacen"],
@@ -2282,6 +2365,10 @@ def ejecutar(ruta_conteos, ruta_sistema=None, barrido=None, salida=None,
     # 3. Cruce
     idx = indice_codigo_serie(sistema)
     resultados = cruzar(grupos, sistema, idx)
+
+    # 3a. Descripcion/marca de las filas sin ellas (SIN_CONTEO): el exec del
+    #     sistema no trae esas columnas.  Maestra AL0007ARTI + CSV de conteos.
+    completar_descripciones(resultados, filas_conteo, config, log=log)
 
     # 3b. Stock al inicio del dia del conteo (dbo.fn_stock_articulo).  A partir
     #     de aqui 'Diferencia' y el estado salen de AHORA, no de la existencia

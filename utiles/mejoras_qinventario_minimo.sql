@@ -1,8 +1,12 @@
 -- ============================================================================
--- MEJORAS PROPUESTAS A QINVENTARIO_MINIMO  (y alta del almacén 1001)
+-- MEJORAS A QINVENTARIO_MINIMO  (y alta del almacén 1001)
 -- ============================================================================
--- ESTADO: PROPUESTA. Este archivo NO se ha ejecutado en la base de datos.
---         Ejecutar solo con visto bueno del usuario.
+-- ESTADO: LA SECCIÓN 1 (ALTER del SP) FUE APLICADA por el usuario el
+--         2026-12-10.  El SP hoy devuelve DESCRIPCION y MANEJA_SERIE_LOTE y
+--         pasó de 3.999 a 4.022 filas (los fallbacks 1b/1c).
+--         LA SECCIÓN 3 (INSERT del almacén 1001) NO se aplicó: sigue
+--         requiriendo confirmar el nombre real del almacén.
+--         Las secciones 0 y 2 son diagnósticos/verificaciones de solo lectura.
 --
 -- Base   : RSFACCAR (SQL Server 2014)  Servidor: 192.168.1.251,1433
 -- Archivo tipo: script de SQL Server (NO es migración Supabase, por eso vive
@@ -200,5 +204,6 @@ GO
 -- SELECT * FROM AL0007ALMA WHERE A1_CALMA = '1001';   -- debe devolver 1 fila
 
 -- ============================================================================
--- FIN - nada de este archivo esta aplicado todavia.
+-- FIN.  Sección 1 aplicada (2026-12-10); secciones 2 (verificación) y 3
+-- (alta del almacén 1001) pendientes.
 -- ============================================================================
