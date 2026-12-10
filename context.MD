@@ -416,7 +416,8 @@ inventarios/
 │   ├── public/assets/            # Logo personalizable (logo.png)
 │   └── dist/                     # Build output (deploy a GitHub Pages)
 ├── docs/                         # Documentación de usuario
-│   └── guia-capturista.md        # Guía práctica para registrar conteos en campo
+│   ├── guia-capturista.md        # Guía práctica para registrar conteos en campo
+│   └── guia-reporte-diferencias.md  # Guía de lectura del reporte Excel (tablas, cálculo, criterios)
 ├── postman/                      # Colecciones Postman para testing
 │   └── Inventarios_API.postman_collection.json
 └── utiles/                       # Utilidades de soporte (post-proceso SQL Server)
@@ -660,7 +661,7 @@ Verificado y corregido directamente contra la BD:
 - Notas automáticas en `Observacion`: movimiento posterior (explica/ cierra la diferencia), "Stock a fecha = total del artículo en el almacén" (clave inexistente), "Clave del sistema compartida con otro conteo".
 - **Límite de la función:** `dbo.fn_stock_articulo` recibe `VARCHAR(30)`; un `Codigo` de más de 30 caracteres (p. ej. una descripción en el campo de código) provocaba el error `22001 / 8152 String or binary data would be truncated`. Esas filas **se omiten** del stock a fecha (con aviso en el log): el máximo real de códigos en el sistema es 19.
 - **Uso:** `python utiles/diferencias.py utiles/conteos.csv -o utiles/reporte_diferencias.xlsx` (flag `--sin-stock-fecha` para saltear el recálculo; sin conexión el reporte se genera igual, con la diferencia contra la existencia actual).
-- Documentación completa de columnas/hojas: **`utiles/LEEME_diferencias.md`**.
+- Documentación de instalación/comandos: **`utiles/LEEME_diferencias.md`**. Guía de **lectura** del reporte (qué significa cada tabla, cómo sale cada número y el criterio de campos/filas en cada hoja): **`docs/guia-reporte-diferencias.md`**.
 
 ### 15.4 App de escritorio unificada
 

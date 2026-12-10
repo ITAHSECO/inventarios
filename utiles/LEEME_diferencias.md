@@ -7,6 +7,10 @@ genera un reporte con las diferencias.
 CSV de conteos (app)  +  EXEC QINVENTARIO_MINIMO (SQL Server LAN)  →  reporte_diferencias.xlsx
 ```
 
+> **Guía de lectura del reporte** — qué significa cada tabla, cómo sale cada número
+> y qué criterio se aplicó en cada caso:
+> [`docs/guia-reporte-diferencias.md`](../docs/guia-reporte-diferencias.md)
+
 ---
 
 ## 1. Requisitos (una sola vez)
