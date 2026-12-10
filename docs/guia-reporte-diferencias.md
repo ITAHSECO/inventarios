@@ -160,10 +160,15 @@ Dos tablas apiladas con el **mismo conjunto de columnas**:
 | Columna | Criterio |
 |---|---|
 | `Filas` | Cuántas filas del cruce hay en el grupo |
-| `Conteo Base` | Suma de **todas** las filas del grupo |
-| `Stock a fecha` | Suma del stock calculado (solo las filas donde se calculó) |
-| `Diferencia` | Suma de (`Conteo Base − Stock a fecha`) **fila por fila, solo sobre las filas con ambos datos** → por eso `Conteo Base − Stock a fecha` **no siempre da** la `Diferencia` de la fila total. `Filas con ambos` dice sobre cuántas se calculó |
+| `Conteo Base` | Suma de las filas **comparables** del grupo (las que tienen `Diferencia`) |
+| `Stock a fecha` | Suma del stock calculado **solo sobre esas mismas filas** |
+| `Diferencia` | Suma de (`Conteo Base − Stock a fecha`) fila por fila → como base y stock salen de las mismas filas, **`Conteo Base − Stock a fecha` CIERRA con la `Diferencia`**. `Filas con ambos` dice sobre cuántas filas |
 | `Sin sistema` / `Sin conteo` | Cuántas filas del grupo tienen ese estado |
+
+Los `SIN_SISTEMA` y los `SIN_ALMACEN` **quedan fuera** de `Conteo Base` y
+`Stock a fecha`: el stock de un `SIN_SISTEMA` es el *total del artículo en el
+almacén*, que se repetiría una vez por clave contada. Siguen visibles en sus
+hojas, en `SIN_SISTEMA_SIN_ALMACEN` y contados en la columna `Sin sistema`.
 
 **Tabla 1 — por serie/lote** (empieza en la columna A):
 
@@ -171,8 +176,9 @@ Dos tablas apiladas con el **mismo conjunto de columnas**:
 * **Agrupación por `Serie/Lote`**; se **excluyen las filas sin serie (`-`)**, que son
   conteos sin lote.
 * Orden: por magnitud de la diferencia (`|Diferencia|` descendente).
-* Si un grupo no tiene ninguna fila con ambos datos, `Stock a fecha` y `Diferencia`
-  quedan **vacías** (no un cero engañoso).
+* Si un grupo no tiene ninguna fila comparable, `Conteo Base`, `Stock a fecha` y
+  `Diferencia` quedan **vacías** (no un cero engañoso), pero la fila se lista
+  igual (con `Filas`, `Sin sistema` y `Sin conteo`).
 
 **Tabla 2 — por almacén** (empieza en la **columna C**, para que su `Grupo` quede
 alineado con el de la tabla anterior):
@@ -191,15 +197,16 @@ Gran total **por código de producto** (todos los almacenes y series juntos).
 |---|---|
 | `Codigo` / `Descripcion` | El código agrupado y su primera descripción |
 | `Filas` | Cuántas filas del cruce tiene ese código |
-| `Conteo Base` | Todo lo capturado del producto |
-| `Stock a fecha` | Suma del stock calculado al día de cada captura |
-| `Diferencia` | Suma de la diferencia de cada fila (al día de su propia captura) |
+| `Conteo Base` | Suma de las filas **comparables** (las que tienen `Diferencia`) |
+| `Stock a fecha` | Suma del stock calculado **solo sobre esas mismas filas** |
+| `Diferencia` | Suma de la diferencia de cada fila (al día de su propia captura) → `Conteo Base − Stock a fecha` **cierra** con ella |
 | `Filas con ambos` | Sobre cuántas filas se calculó |
 
 * **Solo entran los artículos con `Conteo Base > 0`** (los que no se contaron no
-  aportan a la diferencia).
-* Si un código no tiene ninguna fila con ambos datos, `Stock a fecha` y
-  `Diferencia` quedan **vacías**.
+  aportan a la diferencia). La base que se filtra es **toda** la capturada; los
+  `SIN_SISTEMA` y `SIN_ALMACEN` no aportan base ni stock (ver §5 `TOTALES`).
+* Si un código no tiene ninguna fila comparable, `Conteo Base`, `Stock a fecha` y
+  `Diferencia` quedan **vacías** (el código se lista igual).
 * Orden: por magnitud de la diferencia; `Diferencia` en **verde** cuando es 0 y
   **roja** cuando no; fila `TOTAL` resaltada.
 
@@ -259,6 +266,35 @@ ignorando el almacén**.
 * Orden: primero `Existe en sistema = Si`, luego por magnitud de la diferencia.
 * Sirve para separar **"de verdad no existe"** de **"está en el almacén equivocado"**.
 
+### `CSV`, `CSV_CON_STOCK`, `CSV_POR_ALMACEN`, `CSV_POR_CODIGO`
+
+Volcado del CSV de conteos (`utiles/conteos.csv`) con la misma lógica de stock
+(`dbo.fn_stock_articulo` por `Codigo + Serie/Lote + Almacén + fecha` de la fila).
+
+| Hoja | Qué muestra |
+|---|---|
+| `CSV` | Las filas del CSV **tal cual salen de la app**, sin agrupar (las 16 columnas originales) |
+| `CSV_CON_STOCK` | Lo mismo + `Stock a fecha` **solo en la primera fila de cada `Codigo + Serie/Lote`**: si la clave está repetida, el resto queda vacío para no sumar dos veces el mismo número |
+| `CSV_POR_ALMACEN` | Una fila por almacén: filas, códigos, `Conteo`, `Conteo Base`, `Stock a fecha`, **fecha más antigua** y **ubicaciones concatenadas** (+N cuando hay más de 4) |
+| `CSV_POR_CODIGO` | Una fila por código: filas, `Conteo`, `Conteo Base`, `Stock a fecha`, **fecha más antigua**, **series/lotes concatenados** y almacenes |
+
+Reglas de `Stock a fecha` en estas hojas:
+
+* En `CSV_CON_STOCK` el valor es el de **esa fila** (clave completa), incluidos
+  los `SIN_SISTEMA`, que traen el total del artículo en el almacén (igual que en
+  la hoja `SIN_SISTEMA`).
+* En `CSV_POR_ALMACEN` suma el stock de cada `Codigo + Serie/Lote` del almacén
+  **deduplicado** (cada par una sola vez, con la fecha de su primera captura) y
+  **solo de las claves que el sistema conoce**: las `SIN_SISTEMA` quedan fuera
+  porque su valor repetiría el total del artículo.
+* En `CSV_POR_CODIGO` suma el stock de cada `Serie/Lote` del código
+  **deduplicado por serie** (solo la primera aparición, con su fecha) y también
+  **solo de las claves en el sistema**.
+* Filas sin valor: almacén sin mapear, fecha faltante o código de más de 30
+  caracteres.
+* Son **volcados estáticos** (sin fórmulas): las columnas numéricas se pueden
+  sumar/filtrar en Excel, pero no se recalculan al editar.
+
 ---
 
 ## 6. Fórmulas de Excel: qué se recalcula solo
@@ -276,6 +312,7 @@ ni funciones de Office 365.
 | `RESUMEN` | Conteo por estado y suma de diferencias | Los 6 estados y la suma de la fila `DIFERENCIA` |
 | `TOTALES` | Las 7 columnas numéricas de cada tabla (y su fila `TOTAL`) | Sumas por serie/lote y por almacén |
 | `POR_CODIGO` | Las 7 columnas numéricas (y su fila `TOTAL`) | Sumas por código de producto |
+| `CSV`, `CSV_CON_STOCK`, `CSV_POR_ALMACEN`, `CSV_POR_CODIGO` | Nada: son volcados estáticos | — |
 | Cómo se generó | — | Todo lo demás (cruce, `Observacion`, orden, colores de fila) lo escribe Python y **no** se recalcula |
 
 Detalle de las fórmulas:
@@ -317,6 +354,7 @@ Reglas para no romper las fórmulas:
 |---|---|---|
 | Filas sin serie (`-`) | `TOTALES` (tabla por serie/lote) | Excluidas: son conteos sin lote |
 | Artículos sin `Conteo Base` | `POR_CODIGO` | Excluidos: no aportan a la diferencia |
+| `SIN_SISTEMA` y `SIN_ALMACEN` | `TOTALES`, `POR_CODIGO` y `CSV_POR_*` (`Stock a fecha`) | Excluidos de `Conteo Base`/`Stock a fecha` de los agregados: su stock es el total del artículo en el almacén y se repetiría. Siguen en sus hojas y en la columna `Sin sistema` |
 | `SIN_CONTEO` | `TODO` | Excluidos: se quedan en su hoja |
 | `EXISTENCIA` | Todas las hojas | Excluida de todo cálculo; **solo** se muestra en `SIN_CONTEO` |
 | Códigos de más de 30 caracteres | Cálculo de `Stock a fecha` | Se omiten (límite de `dbo.fn_stock_articulo`, `VARCHAR(30)`; el máximo real en el sistema es 19) y se avisa en el log |

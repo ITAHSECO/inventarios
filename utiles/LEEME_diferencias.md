@@ -194,21 +194,23 @@ Si no hay conexión a SQL Server, si la función no existe, o con
   con la suma de diferencias.
 * `TOTALES` — dos tablas apiladas, con `Filas`, `Conteo Base`, `Stock a fecha`,
   `Diferencia`, `Filas con ambos`, `Sin sistema`, `Sin conteo` y una fila
-  `TOTAL` (ordenadas por magnitud de la diferencia). `Stock a fecha` va justo
-  después de `Conteo Base` para mostrar de dónde sale el cálculo:
-  `Diferencia` = suma de (`Conteo Base` − `Stock a fecha`) de cada fila, solo
-  sobre las filas con ambos datos (`Filas con ambos`), por eso las tres
-  columnas no siempre cierran. No hay columna de existencia. La tabla **por
-  serie/lote** va primero: empieza con `Codigo` y `Descripcion` (columnas A y B)
-  y no considera las filas sin serie (`-`); la tabla **por almacén** se escribe
-  a partir de la columna C para quedar alineada.
+  `TOTAL` (ordenadas por magnitud de la diferencia). `Conteo Base` y
+  `Stock a fecha` suman **solo las filas comparables** (las que tienen
+  `Diferencia`): los `SIN_SISTEMA` y `SIN_ALMACEN` quedan fuera —su stock es el
+  total del artículo en el almacén y se repetiría— y se cuentan en la columna
+  `Sin sistema`, así que **`Conteo Base` − `Stock a fecha` cierra con
+  `Diferencia`** (`Filas con ambos` dice sobre cuántas filas). No hay columna de
+  existencia. La tabla **por serie/lote** va primero: empieza con `Codigo` y
+  `Descripcion` (columnas A y B) y no considera las filas sin serie (`-`); la
+  tabla **por almacén** se escribe a partir de la columna C para quedar
+  alineada. Los grupos sin ninguna fila comparable se listan con base, stock y
+  diferencia **vacíos**.
 * `POR_CODIGO` — **gran total por código de producto**, **solo de los artículos
-  que tienen `Conteo Base`** (los que no se contaron no aportan):
-  `Conteo Base` = todo lo capturado del producto, `Stock a fecha` = el stock
-  calculado al día de cada captura y `Diferencia` = suma de la diferencia de
-  cada fila (`Filas con ambos` indica sobre cuántas filas se calculó). Sin
-  columna de existencia. Ordenada por magnitud de la diferencia; `Diferencia`
-  en verde cuando es 0 y roja cuando no.
+  que tienen `Conteo Base`** (los que no se contaron no aportan): `Conteo Base` y
+  `Stock a fecha` suman las filas comparables (mismo criterio que `TOTALES`) y
+  `Diferencia` = suma de la diferencia de cada fila (`Filas con ambos` indica
+  sobre cuántas filas se calculó). Sin columna de existencia. Ordenada por
+  magnitud de la diferencia; `Diferencia` en verde cuando es 0 y roja cuando no.
 * `DIFERENCIAS` — `DIFERENCIA` + `REVISAR_DUPLICADO` + `SIN_ALMACEN`, de mayor a menor diferencia.
 * `SIN_SISTEMA` — contado, no está en el sistema.
 * `SIN_CONTEO` — en el sistema, sin conteo aún. **Única hoja con `Existencia`**
@@ -221,6 +223,14 @@ Si no hay conexión a SQL Server, si la función no existe, o con
   almacenes del sistema, el `Stock a fecha` en esos almacenes, `Mov. posterior`
   y la diferencia contra el `Conteo Base`; si tampoco existe, `No`.
   Sirve para separar "de verdad no existe" de "está en el almacén equivocado".
+* `CSV` / `CSV_CON_STOCK` / `CSV_POR_ALMACEN` / `CSV_POR_CODIGO` — volcado del
+  CSV de conteos: tal cual (`CSV`), con `Stock a fecha` **solo en la primera
+  fila de cada `Codigo + Serie/Lote`** (`CSV_CON_STOCK`), agrupado **por
+  almacén** y por **código** (`CSV_POR_*`, con fecha más antigua y
+  ubicaciones/series concatenadas). En los dos agrupados el stock se suma
+  **deduplicado** (cada par o serie una sola vez) y **solo de las claves que el
+  sistema conoce** (las `SIN_SISTEMA` quedan fuera, igual que en `TOTALES`).
+  Son volcados **estáticos**, sin fórmulas.
 
 ### Fórmulas de Excel (recálculo en vivo)
 
@@ -234,8 +244,9 @@ solo al abrir (~10 s) y cada edición tarda ~4-5 s.
   `COUNTIFS` convertirían el criterio `100148` a número y también contarían
   `100148.` (o leerían `0981E-00` como `981`).
 * Lo que **no** es fórmula (cruce, `Observacion`, orden, colores de fila,
-  `SIN_SISTEMA_SIN_ALMACEN`): lo escribe Python. Cambiar datos de origen exige
-  **regenerar el reporte**, lo que descarta las correcciones manuales.
+  `SIN_SISTEMA_SIN_ALMACEN` y las 4 hojas `CSV*`): lo escribe Python. Cambiar
+  datos de origen exige **regenerar el reporte**, lo que descarta las
+  correcciones manuales.
 * **No agregar ni borrar filas** en las hojas de detalle: los rangos de las
   fórmulas cubren desde la fila 2 hasta la última fila que tenía el reporte.
 

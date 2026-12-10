@@ -760,13 +760,18 @@ def armar_totales(resultados, campo, excluir=None, con_articulo=False):
                 t["_codigos"].add(str(r["codigo"]))
             if r.get("descripcion"):
                 t["_descripciones"].add(str(r["descripcion"]))
-        if isinstance(r.get("base"), (int, float)):
-            t["base"] += r["base"]
-        if isinstance(r.get("stock_fecha"), (int, float)):
-            t["stock_fecha"] += r["stock_fecha"]
+        # 'Conteo Base' y 'Stock a fecha' suman SOLO las filas comparables
+        # (las que tienen Diferencia): los SIN_SISTEMA traen el total del
+        # articulo en el almacen --que se repetiria una vez por clave contada--
+        # y los SIN_ALMACEN no tienen stock, asi que ninguno de los dos se
+        # suma.  Con eso 'Conteo Base - Stock a fecha' cierra con 'Diferencia'.
         if isinstance(r.get("diferencia"), (int, float)):
             t["diferencia"] += r["diferencia"]
             t["ambos"] += 1
+            if isinstance(r.get("base"), (int, float)):
+                t["base"] += r["base"]
+            if isinstance(r.get("stock_fecha"), (int, float)):
+                t["stock_fecha"] += r["stock_fecha"]
         if r["estado"] == "SIN_SISTEMA":
             t["sin_sistema"] += 1
         elif r["estado"] == "SIN_CONTEO":
@@ -788,10 +793,12 @@ def armar_totales(resultados, campo, excluir=None, con_articulo=False):
     filas = sorted(grupos.values(),
                    key=lambda t: (-abs(t["diferencia"] or 0.0), t["grupo"]))
 
-    # Grupos sin ninguna fila con stock a fecha: la diferencia no existe
-    # (mejor vacio que un cero enganoso).
+    # Grupos sin ninguna fila comparable: no hay nada que comparar, asi que
+    # 'Conteo Base', 'Stock a fecha' y 'Diferencia' quedan vacios (mejor
+    # vacio que un cero enganoso).
     for t in filas:
         if t["ambos"] == 0:
+            t["base"] = None
             t["stock_fecha"] = None
             t["diferencia"] = None
 
@@ -833,11 +840,13 @@ def armar_totales_codigo(resultados):
     Gran total por codigo de producto (todos los almacenes y series).
 
     Solo se listan los articulos CON conteo base (los que no se contaron no
-    aportan a la diferencia).  'Conteo Base' suma todo lo capturado para el
-    codigo, 'Stock a fecha' suma el stock calculado al dia de cada captura y
-    'Diferencia' suma la diferencia de CADA FILA al dia de su propia captura
-    (Conteo Base - Stock a fecha); 'Filas con ambos' indica sobre cuantas
-    filas se calculo (las que no tienen stock a fecha quedan fuera).
+    aportan a la diferencia).  'Conteo Base' y 'Stock a fecha' suman SOLO las
+    filas comparables --las que tienen Diferencia--; los SIN_SISTEMA (cuyo
+    'Stock a fecha' es el total del articulo en el almacen, que se repetiria
+    una vez por clave contada) y los SIN_ALMACEN (sin stock) quedan fuera y se
+    cuentan en 'Sin sistema'.  Asi 'Conteo Base - Stock a fecha' cierra con
+    'Diferencia' en cada fila y en el TOTAL.  'Filas con ambos' indica sobre
+    cuantas filas se calculo.
 
     La existencia actual no se muestra ni se suma.
     """
@@ -853,23 +862,29 @@ def armar_totales_codigo(resultados):
         g["filas"] += 1
         if not g["descripcion"] and r.get("descripcion"):
             g["descripcion"] = r["descripcion"]
-        if isinstance(r.get("base"), (int, float)):
-            g["base"] += r["base"]
-        if isinstance(r.get("stock_fecha"), (int, float)):
-            g["stock_fecha"] += r["stock_fecha"]
+        # Igual que en TOTALES: base y stock solo de las filas comparables
+        # (las que tienen Diferencia), para que Base - Stock = Diferencia.
         if isinstance(r.get("diferencia"), (int, float)):
             g["diferencia"] += r["diferencia"]
             g["ambos"] += 1
+            if isinstance(r.get("base"), (int, float)):
+                g["base"] += r["base"]
+            if isinstance(r.get("stock_fecha"), (int, float)):
+                g["stock_fecha"] += r["stock_fecha"]
+        if isinstance(r.get("base"), (int, float)):
+            g["_base_cruda"] = g.get("_base_cruda", 0.0) + r["base"]
         if r["estado"] == "SIN_SISTEMA":
             g["sin_sistema"] += 1
         elif r["estado"] == "SIN_CONTEO":
             g["sin_conteo"] += 1
 
-    # Solo articulos con conteo base; si ninguna fila tuvo stock a fecha la
-    # diferencia queda vacia (no un cero enganoso).
-    filas = [t for t in grupos.values() if t["base"] > 0]
+    # Solo articulos con conteo base (el filtro mira lo capturado en total,
+    # no solo lo comparable: un codigo que no esta en el sistema sigue en la
+    # tabla, con 'Conteo Base' vacio y 'Sin sistema' lleno).
+    filas = [t for t in grupos.values() if t.pop("_base_cruda", 0.0) > 0]
     for t in filas:
         if t["ambos"] == 0:
+            t["base"] = None
             t["stock_fecha"] = None
             t["diferencia"] = None
     filas.sort(key=lambda t: (-abs(t["diferencia"] or 0.0), t["grupo"]))
@@ -1346,8 +1361,8 @@ def formulas_grupo(fila, celda_grupo, campo_grupo, col_ambos,
 
     `campo_grupo` es la columna por la que se agrupa ('almacen', 'serie' o
     'codigo') y `col_ambos` la letra de la columna 'Filas con ambos' de la
-    MISMA tabla, que decide si 'Stock a fecha' y 'Diferencia' se muestran
-    (vacio cuando no hay ninguna fila con los dos datos).
+    MISMA tabla: si no hay ninguna fila comparable, 'Conteo Base', 'Stock a
+    fecha' y 'Diferencia' quedan vacios (no un cero enganoso).
     """
     g_t = rango_hoja("TODO", letras_todo[campo_grupo], n_todo)
     g_c = rango_hoja("SIN_CONTEO", letras_conteo[campo_grupo], n_conteo)
@@ -1357,14 +1372,19 @@ def formulas_grupo(fila, celda_grupo, campo_grupo, col_ambos,
     estado = rango_hoja("TODO", letras_todo["estado"], n_todo)
 
     def suma(rango):
-        """Suma `rango` solo donde es numero y la fila es del grupo."""
-        return "({g}={c})*ISNUMBER({r}),{r}".format(
-            g=g_t, c=celda_grupo, r=rango)
+        """Suma `rango` SOLO de las filas comparables del grupo: la fila es
+        del grupo y su 'Diferencia' es numero.  Los SIN_SISTEMA (aunque
+        tengan 'Stock a fecha' = total del articulo en el almacen) y los
+        SIN_ALMACEN no entran, asi que 'Conteo Base - Stock a fecha' cierra
+        con 'Diferencia'."""
+        return "({g}={c})*ISNUMBER({d}),{r}".format(
+            g=g_t, c=celda_grupo, d=dif, r=rango)
 
     return {
         "filas": "=SUMPRODUCT(--({g}={c}))+SUMPRODUCT(--({gc}={c}))".format(
             g=g_t, gc=g_c, c=celda_grupo),
-        "base": "=SUMPRODUCT({})".format(suma(base)),
+        "base": '=IF({a}{f}=0,"",SUMPRODUCT({s}))'.format(
+            a=col_ambos, f=fila, s=suma(base)),
         "stock_fecha": '=IF({a}{f}=0,"",SUMPRODUCT({s}))'.format(
             a=col_ambos, f=fila, s=suma(stock)),
         "diferencia": '=IF({a}{f}=0,"",SUMPRODUCT({s}))'.format(
@@ -1427,6 +1447,369 @@ def _valores_agrupados(tabla, columnas, fila_ini, columna_ini, col_grupo,
     return salida
 
 
+# ---------------------------------------------------------------------------
+# Volcado del CSV: hojas CSV, CSV_CON_STOCK, CSV_POR_ALMACEN, CSV_POR_CODIGO
+# ---------------------------------------------------------------------------
+COLUMNAS_CSV = [
+    ("barrido", "Barrido"),
+    ("codigo", "Codigo"),
+    ("descripcion", "Descripcion"),
+    ("ubicacion", "Ubicacion"),
+    ("conteo", "Conteo"),
+    ("presentacion", "Presentacion"),
+    ("almacen", "Almacen"),
+    ("marca", "Marca"),
+    ("estado_articulo", "Estado"),
+    ("factor", "Unidades x Presentacion"),
+    ("base", "Conteo Base"),
+    ("serie", "Serie/Lote"),
+    ("vcto", "Vencimiento"),
+    ("observacion", "Observacion"),
+    ("inventariador", "Inventariador"),
+    ("fecha", "Fecha"),
+]
+_CAMPOS_NUM_CSV = ("conteo", "factor", "base")
+
+
+def _valor_csv(campo, valor):
+    """Celda del volcado: lo numerico como numero (para poder sumar), el resto tal cual."""
+    valor = "" if valor is None else valor
+    if campo in _CAMPOS_NUM_CSV:
+        n = parse_numero(valor)
+        return n if n is not None else ""
+    return valor
+
+
+def _concatena(valores, maximo=4):
+    """Valores distintos en orden de aparicion, unidos con ', ' y (+N) al final."""
+    vistos = []
+    for v in valores:
+        v = (v or "").strip()
+        if v and v not in vistos:
+            vistos.append(v)
+    if len(vistos) <= maximo:
+        return ", ".join(vistos)
+    return ", ".join(vistos[:maximo]) + " (+{})".format(len(vistos) - maximo)
+
+
+def _fecha_corta(valor):
+    """'2026-12-03T16:15:47+00:00' -> '2026-12-03' (ordena lexicografico)."""
+    return (valor or "")[:10]
+
+
+def _suma_campo(filas, campo):
+    total = 0.0
+    for _, f in filas:
+        n = parse_numero(f.get(campo))
+        if n is not None:
+            total += n
+    return total
+
+
+def _grupos_csv(filas, clave_fn):
+    """Agrupa por `clave_fn` devolviendo [(clave, [(indice, fila), ...])] en
+    orden de aparicion (asi 'la primera' es la primera del CSV)."""
+    grupos = {}
+    orden = []
+    for i, f in enumerate(filas):
+        k = clave_fn(f)
+        if k not in grupos:
+            grupos[k] = []
+            orden.append(k)
+        grupos[k].append((i, f))
+    return [(k, grupos[k]) for k in orden]
+
+
+def _serie_raw_csv(fila, sistema):
+    """Serie tal como la tiene el sistema para esta fila; None = la clave no
+    esta en el sistema (igual que en el cruce: se consulta el TOTAL)."""
+    reg = sistema.get(clave(fila.get("codigo"), fila.get("serie"),
+                            fila.get("almacen")))
+    return reg["serie_raw"] if reg is not None else None
+
+
+def _solicitud_stock(codigo, almacen, serie_raw, fecha, mapa_alm):
+    """(codigo, almacen, serie, fecha) listo para dbo.fn_stock_articulo.
+
+    Misma logica que `consultar_stock_fecha`: fecha valida, almacen mapeable,
+    codigo de hasta 30 caracteres y serie = la del sistema (si la clave no
+    esta en el sistema se consulta vacio = TOTAL del articulo en el almacen).
+    Devuelve None cuando no se puede consultar.
+    """
+    f = fecha_a_aammdd(fecha)
+    if not f:
+        return None
+    cod_alm = mapa_alm.get(norm_almacen(almacen))
+    if not cod_alm:
+        return None
+    cod = norm_texto(codigo)
+    if len(cod) > 30:
+        return None
+    return (cod, cod_alm, _serie_para_consulta(serie_raw), f)
+
+
+def _stock_filas_csv(pedidos, resultados, sistema, config, log=print):
+    """
+    `pedidos`: [(id, codigo, almacen, serie_raw, fecha)] ->
+    {id: stock a fecha}.
+
+    Reutiliza los valores ya calculados por el cruce y consulta lo que falte
+    en una sola tanda.  Devuelve {} si no hay conexion (las hojas quedan sin
+    'Stock a fecha', sin cortar el reporte).
+    """
+    if not pedidos:
+        return {}
+    if (pyodbc is None or not config.get("SQL_SERVER")
+            or not config.get("SQL_DATABASE")):
+        log("Sin conexion a SQL Server: las hojas del CSV quedan sin 'Stock a fecha'.")
+        return {}
+
+    mapa_alm = _mapa_almacenes(config)
+
+    cache = {}
+    for r in resultados:
+        if not isinstance(r.get("stock_fecha"), (int, float)):
+            continue
+        sol = _solicitud_stock(r.get("codigo"), r.get("almacen"),
+                               r.get("_serie_raw"), r.get("fecha"), mapa_alm)
+        if sol is not None:
+            cache[sol] = r["stock_fecha"]
+
+    ids = {}
+    faltan = []
+    salidas = {}
+    sin_consulta = 0
+    for pid, cod, alm, serie_raw, fecha in pedidos:
+        sol = _solicitud_stock(cod, alm, serie_raw, fecha, mapa_alm)
+        if sol is None:
+            sin_consulta += 1
+            continue
+        if sol in cache:
+            salidas[pid] = cache[sol]
+            continue
+        if sol not in ids:
+            ids[sol] = len(ids) + 1
+        faltan.append((ids[sol], pid))
+
+    if ids:
+        por_id = _consultar_stock(config, ids, log)
+        if por_id:
+            for iid, pid in faltan:
+                if iid in por_id:
+                    salidas[pid] = por_id[iid][2]
+
+    extra = "; {} sin almacén mapeable/fecha/codigo largo".format(sin_consulta) \
+        if sin_consulta else ""
+    log("Stock a fecha (hojas del CSV): {} de {} filas con valor "
+        "({} consultas nuevas){}".format(len(salidas), len(pedidos), len(ids), extra))
+    return salidas
+
+
+def preparar_hojas_csv(filas, resultados, sistema, config, con_stock=True,
+                       log=print):
+    """
+    Las 4 hojas con el volcado del CSV:
+
+      CSV             volcado tal cual sale de la app
+      CSV_CON_STOCK   lo mismo + 'Stock a fecha' (solo en la PRIMERA fila de
+                      cada Codigo + Serie/Lote; el resto queda vacio para no
+                      repetir el mismo numero)
+      CSV_POR_ALMACEN agrupado por almacen + 'Stock a fecha' (suma con la
+                      serie/lote deduplicada dentro del almacen), fecha mas
+                      antigua y ubicaciones concatenadas
+      CSV_POR_CODIGO  agrupado por codigo + 'Stock a fecha' (suma con la
+                      serie/lote deduplicada dentro del codigo), fecha mas
+                      antigua y series/lotes concatenados
+
+    El stock se calcula con la MISMA clave que el resto del reporte
+    (dbo.fn_stock_articulo por codigo + almacen + serie + fecha de esa fila).
+    """
+    campos = [c for c, _ in COLUMNAS_CSV]
+    encabezados = [t for _, t in COLUMNAS_CSV]
+    hojas = []
+
+    # 1) Volcado tal cual
+    hojas.append({
+        "nombre": "CSV",
+        "titulo": "VOLCADO DEL CSV DE CONTEOS",
+        "nota": ("Las {} filas que entran al reporte, tal cual salen de la app "
+                 "(sin agrupar). El 'Stock a fecha' esta en la hoja "
+                 "CSV_CON_STOCK.").format(len(filas)),
+        "encabezados": encabezados,
+        "filas": [[_valor_csv(c, f.get(c)) for c in campos] for f in filas],
+    })
+
+    # 2) Volcado + stock a fecha: solo en la primera fila de cada
+    #    Codigo + Serie/Lote.
+    pedidos = []
+    marcas = {}          # (hoja, clave) -> [pid, ...]
+
+    def pedir(f):
+        pid = len(pedidos)
+        pedidos.append((pid, f.get("codigo"), f.get("almacen"),
+                        _serie_raw_csv(f, sistema), f.get("fecha")))
+        return pid
+
+    stock_filas = {}     # indice de fila -> pid  (hoja CSV_CON_STOCK)
+    for k, grupo in _grupos_csv(
+            filas, lambda f: (norm_texto(f.get("codigo")),
+                              norm_serie(f.get("serie")))):
+        stock_filas[grupo[0][0]] = pedir(grupo[0][1])
+
+    filas2 = []
+    for i, f in enumerate(filas):
+        filas2.append([_valor_csv(c, f.get(c)) for c in campos] + [""])
+    hojas.append({
+        "nombre": "CSV_CON_STOCK",
+        "titulo": "VOLCADO DEL CSV + STOCK A FECHA",
+        "nota": ("Mismo volcado que la hoja CSV, con 'Stock a fecha' (stock del "
+                 "sistema al inicio del dia de esa captura, dbo.fn_stock_articulo) "
+                 "solo en la PRIMERA fila de cada Codigo + Serie/Lote: si el mismo "
+                 "codigo/lote esta repetido, el resto queda vacio para no sumar dos "
+                 "veces el mismo numero. Como en las hojas de detalle, si la clave "
+                 "no esta en el sistema el valor es el TOTAL del articulo en el "
+                 "almacen. Filas sin valor: almacen sin mapear, fecha faltante o "
+                 "codigo de mas de 30 caracteres."),
+        "encabezados": encabezados + ["Stock a fecha"],
+        "filas": filas2,
+        "_stock_filas": stock_filas,
+        "_col_stock": len(encabezados) + 1,
+    })
+
+    # 3) Agrupado por almacen: stock deduplicado por Codigo + Serie/Lote
+    #    dentro del almacen.
+    grupos_alm = _grupos_csv(
+        filas, lambda f: norm_almacen(f.get("almacen")) or "(vacio)")
+    filas3 = []
+    for k, grupo in grupos_alm:
+        pids = []
+        vistos = set()
+        for i, f in grupo:
+            clave_f = (norm_texto(f.get("codigo")), norm_serie(f.get("serie")))
+            if clave_f in vistos:
+                continue
+            vistos.add(clave_f)
+            # Solo las claves que el sistema conoce: las SIN_SISTEMA traen el
+            # TOTAL del articulo en el almacen, que repetiria el mismo numero.
+            if _serie_raw_csv(f, sistema) is None:
+                continue
+            pids.append(pedir(f))
+        marcas[("alm", k)] = pids
+        filas3.append((k, [
+            k,
+            len(grupo),
+            len({norm_texto(f.get("codigo")) for _, f in grupo}),
+            num_bonito(_suma_campo(grupo, "conteo")),
+            num_bonito(_suma_campo(grupo, "base")),
+            "",                                   # stock (se rellena despues)
+            min(_fecha_corta(f.get("fecha")) for _, f in grupo),
+            _concatena([f.get("ubicacion") for _, f in grupo], 4),
+            _concatena([f.get("inventariador") for _, f in grupo], 2),
+        ]))
+    # Se ordena la pareja (clave, fila) junto: si se ordena la fila sola, el
+    # zip con las claves de mas abajo le asigna el stock de OTRO almacen.
+    filas3.sort(key=lambda p: (-(p[1][4] or 0), p[0]))
+    hojas.append({
+        "nombre": "CSV_POR_ALMACEN",
+        "titulo": "CSV AGRUPADO POR ALMACEN + STOCK A FECHA",
+        "nota": ("Una fila por almacen. 'Stock a fecha' = suma del stock de cada "
+                 "Codigo + Serie/Lote del almacen, SOLO de las claves que el "
+                 "sistema conoce (las que no estan, SIN_SISTEMA, quedan fuera: su "
+                 "valor seria el total del articulo y repetiria el mismo numero); "
+                 "cada par cuenta una sola vez, con la fecha de su primera "
+                 "captura. 'Fecha mas antigua' es la primera captura del almacen y "
+                 "'Ubicaciones' une las distintas ubicaciones contadas. Conteo = "
+                 "suma en la presentacion capturada; Conteo Base = suma en "
+                 "unidades."),
+        "encabezados": ["Almacen", "Filas", "Codigos", "Conteo", "Conteo Base",
+                        "Stock a fecha", "Fecha mas antigua", "Ubicaciones",
+                        "Inventariadores"],
+        "filas": [r for _, r in filas3],
+        "_stock_grupos": ("alm", [k for k, _ in filas3]),
+        "_col_stock": 6,
+    })
+
+    # 4) Agrupado por codigo: stock deduplicado por Serie/Lote dentro del
+    #    codigo, con todas sus series/lotes concatenadas.
+    grupos_cod = _grupos_csv(filas, lambda f: norm_texto(f.get("codigo")))
+    filas4 = []
+    for k, grupo in grupos_cod:
+        pids = []
+        vistos = set()
+        for i, f in grupo:
+            serie_f = norm_serie(f.get("serie"))
+            if serie_f in vistos:
+                continue
+            vistos.add(serie_f)
+            # Solo las claves que el sistema conoce (mismo criterio que
+            # TOTALES/POR_CODIGO): la SIN_SISTEMA traeria el total del
+            # articulo en el almacen.
+            if _serie_raw_csv(f, sistema) is None:
+                continue
+            pids.append(pedir(f))
+        marcas[("cod", k)] = pids
+        primera = grupo[0][1]
+        filas4.append((k, [
+            primera.get("codigo") or k,
+            primera.get("descripcion") or "",
+            primera.get("marca") or "",
+            len(grupo),
+            num_bonito(_suma_campo(grupo, "conteo")),
+            num_bonito(_suma_campo(grupo, "base")),
+            "",                                   # stock (se rellena despues)
+            min(_fecha_corta(f.get("fecha")) for _, f in grupo),
+            _concatena([f.get("serie") for _, f in grupo], 12),
+            _concatena([f.get("almacen") for _, f in grupo], 6),
+        ]))
+    filas4.sort(key=lambda p: (-(p[1][5] or 0), norm_texto(p[1][0])))
+    hojas.append({
+        "nombre": "CSV_POR_CODIGO",
+        "titulo": "CSV AGRUPADO POR CODIGO + STOCK A FECHA",
+        "nota": ("Una fila por codigo de producto. 'Stock a fecha' = suma del stock "
+                 "de cada Serie/Lote del codigo, SOLO de las series que el sistema "
+                 "conoce (las que no estan, SIN_SISTEMA, quedan fuera: su valor "
+                 "seria el total del articulo y repetiria el mismo numero); cada "
+                 "serie cuenta una sola vez, con la fecha de su primera captura. "
+                 "'Fecha mas antigua' es la primera captura del codigo y "
+                 "'Series/Lotes' une todas las series o lotes contados. Conteo = "
+                 "suma en la presentacion capturada; Conteo Base = suma en "
+                 "unidades."),
+        "encabezados": ["Codigo", "Descripcion", "Marca", "Filas", "Conteo",
+                        "Conteo Base", "Stock a fecha", "Fecha mas antigua",
+                        "Series/Lotes", "Almacenes"],
+        "filas": [r for _, r in filas4],
+        "_stock_grupos": ("cod", [k for k, _ in filas4]),
+        "_col_stock": 7,
+    })
+
+    # ---- Stock a fecha (una sola tanda de consultas) ----
+    if con_stock:
+        stocks = _stock_filas_csv(pedidos, resultados, sistema, config, log=log)
+    else:
+        stocks = {}
+        log("Stock a fecha desactivado (--sin-stock-fecha): hojas del CSV sin stock.")
+
+    i_pid = hojas[1]["_col_stock"] - 1
+    for i, pid in hojas[1].get("_stock_filas", {}).items():
+        if pid in stocks:
+            hojas[1]["filas"][i][i_pid] = num_bonito(stocks[pid])
+
+    for hoja in hojas[2:]:
+        tipo, claves = hoja["_stock_grupos"]
+        i_col = hoja["_col_stock"] - 1
+        for fila, k in zip(hoja["filas"], claves):
+            valores = [stocks[pid] for pid in marcas.get((tipo, k), [])
+                       if pid in stocks]
+            if valores:
+                fila[i_col] = num_bonito(sum(valores))
+
+    for hoja in hojas:
+        for clave_h in ("_stock_filas", "_stock_grupos", "_col_stock"):
+            hoja.pop(clave_h, None)
+
+    return hojas
+
+
 def escribir_bloque(hoja, fila_titulo, titulo, encabezados, filas,
                     cabecera_fill, cabecera_font, borde, resaltar_ultima=False,
                     columna=1):
@@ -1454,7 +1837,7 @@ def escribir_bloque(hoja, fila_titulo, titulo, encabezados, filas,
 
 
 def escribir_excel(resultados, tabla, ruta, meta, totales_almacen, totales_serie,
-                   sin_sistema_sin_alm, totales_codigo):
+                   sin_sistema_sin_alm, totales_codigo, hojas_csv=None):
     wb = Workbook()
     delgado = Side(style="thin", color="BFBFBF")
     borde = Border(left=delgado, right=delgado, top=delgado, bottom=delgado)
@@ -1537,14 +1920,17 @@ def escribir_excel(resultados, tabla, ruta, meta, totales_almacen, totales_serie
     ws = wb.create_sheet("TOTALES")
     ws["A1"] = "TOTALES POR ALMACEN Y POR SERIE / LOTE"
     ws["A1"].font = Font(size=14, bold=True, color="1F4E79")
-    ws["A2"] = ("'Conteo Base' suma todas las filas del grupo; 'Stock a fecha' es el stock "
-                "al inicio del dia de cada captura (dbo.fn_stock_articulo) y 'Diferencia' = "
-                "Conteo Base - Stock a fecha fila por fila, sumada solo sobre las filas con "
-                "ambos datos ('Filas con ambos'), por eso las tres columnas no siempre "
-                "cierran. Las columnas de numero son FORMULAS sobre las hojas de detalle: si "
-                "corriges un 'Stock a fecha' a mano, este resumen se recalcula al abrirlo en "
-                "Excel. En la tabla por serie/lote van primero Codigo y Descripcion y no "
-                "se consideran las filas sin serie ('-').")
+    ws["A2"] = ("'Conteo Base' y 'Stock a fecha' suman SOLO las filas comparables del "
+                "grupo (las que tienen 'Diferencia'): los SIN_SISTEMA --cuyo 'Stock a "
+                "fecha' es el total del articulo en el almacen, que se repetiria una vez "
+                "por clave contada-- y los SIN_ALMACEN quedan fuera y se cuentan en "
+                "'Sin sistema', asi que Conteo Base - Stock a fecha CIERRA con "
+                "'Diferencia' ('Filas con ambos' dice sobre cuantas filas). 'Stock a "
+                "fecha' es el stock al inicio del dia de cada captura "
+                "(dbo.fn_stock_articulo). Las columnas de numero son FORMULAS sobre las "
+                "hojas de detalle: si corriges un 'Stock a fecha' a mano, este resumen se "
+                "recalcula al abrirlo en Excel. En la tabla por serie/lote van primero "
+                "Codigo y Descripcion y no se consideran las filas sin serie ('-').")
     ws["A2"].font = Font(italic=True, color="595959")
 
     # La tabla por serie/lote empieza en la columna A (Codigo, Descripcion,
@@ -1587,13 +1973,14 @@ def escribir_excel(resultados, tabla, ruta, meta, totales_almacen, totales_serie
     ws["A1"] = "GRAN TOTAL POR CODIGO DE PRODUCTO"
     ws["A1"].font = Font(size=14, bold=True, color="1F4E79")
     ws["A2"] = ("Solo articulos CON conteo base (los que no se contaron no aportan). "
-                "'Stock a fecha' es el stock calculado al dia de cada captura "
-                "(dbo.fn_stock_articulo); 'Diferencia' = Conteo Base - Stock a fecha fila "
-                "por fila, sumada solo sobre las filas con ambos datos ('Filas con ambos'), "
-                "por eso las tres columnas no siempre cierran. Las columnas de numero son "
-                "FORMULAS sobre las hojas de detalle: si corriges un 'Stock a fecha' a mano "
-                "se recalculan al abrirlo en Excel. Las series sin conteo se muestran pero "
-                "no aportan diferencia.")
+                "'Conteo Base' y 'Stock a fecha' suman SOLO las filas comparables (las "
+                "que tienen 'Diferencia'): los SIN_SISTEMA y los SIN_ALMACEN quedan fuera "
+                "y se cuentan en 'Sin sistema', asi que Conteo Base - Stock a fecha "
+                "CIERRA con 'Diferencia' en cada fila y en el TOTAL. 'Stock a fecha' es "
+                "el stock calculado al dia de cada captura (dbo.fn_stock_articulo). Las "
+                "columnas de numero son FORMULAS sobre las hojas de detalle: si corriges "
+                "un 'Stock a fecha' a mano se recalculan al abrirlo en Excel. Las series "
+                "sin conteo se muestran pero no aportan diferencia.")
     ws["A2"].font = Font(italic=True, color="595959")
 
     encabezados_cod = [e for _, e in COLUMNAS_CODIGO]
@@ -1754,6 +2141,34 @@ def escribir_excel(resultados, tabla, ruta, meta, totales_almacen, totales_serie
         hoja.auto_filter.ref = "A4:{}{}".format(
             get_column_letter(len(encabezados_sin_alm)), hoja.max_row)
 
+    # ---- Hojas con el volcado del CSV (crudo y agrupados) ----
+    for hoja_csv in (hojas_csv or []):
+        ws = wb.create_sheet(hoja_csv["nombre"])
+        ws["A1"] = hoja_csv["titulo"]
+        ws["A1"].font = Font(size=14, bold=True, color="1F4E79")
+        ws["A2"] = hoja_csv["nota"]
+        ws["A2"].font = Font(italic=True, color="595959")
+        enc_csv = hoja_csv["encabezados"]
+        escribir_bloque(
+            ws, 4, hoja_csv["nombre"], enc_csv, hoja_csv["filas"],
+            cabecera_fill, cabecera_font, borde)
+        for i, encabezado in enumerate(enc_csv, start=1):
+            ancho = len(str(encabezado))
+            for fila in hoja_csv["filas"][:400]:
+                valor = fila[i - 1] if i - 1 < len(fila) else ""
+                ancho = max(ancho, len(str(valor)) if valor is not None else 0)
+            ws.column_dimensions[get_column_letter(i)].width = min(
+                max(ancho + 2, 10), 46)
+        for fila in ws.iter_rows(min_row=6, max_row=ws.max_row,
+                                 max_col=len(enc_csv)):
+            for celda in fila:
+                if isinstance(celda.value, (int, float)):
+                    celda.number_format = "#,##0.###"
+        ws.freeze_panes = "A6"
+        if ws.max_row > 5:
+            ws.auto_filter.ref = "A5:{}{}".format(
+                get_column_letter(len(enc_csv)), ws.max_row)
+
     # openpyxl escribe las formulas sin valor calculado: se pide a Excel que
     # recalcule todo al abrir (necesario tambien para LibreOffice).
     try:
@@ -1901,6 +2316,13 @@ def ejecutar(ruta_conteos, ruta_sistema=None, barrido=None, salida=None,
     # Filas que entran a la hoja TODO: solo las que tienen Conteo Base.
     filas_todo = [r for r in resultados if isinstance(r.get("base"), (int, float))]
 
+    # 4b. Hojas con el volcado del CSV (crudo y agrupados) + stock a fecha.
+    hojas_csv = None
+    if Workbook is not None:
+        hojas_csv = preparar_hojas_csv(
+            filas_conteo, resultados, sistema, config,
+            con_stock=stock_fecha, log=log)
+
     # 5. Salida
     if salida:
         ruta_salida = salida
@@ -1942,7 +2364,7 @@ def ejecutar(ruta_conteos, ruta_sistema=None, barrido=None, salida=None,
     if Workbook is not None:
         escribir_excel(resultados, tabla, ruta_salida, meta,
                        totales_almacen, totales_serie, sin_sistema_sin_alm,
-                       totales_codigo)
+                       totales_codigo, hojas_csv=hojas_csv)
         log("")
         log("Reporte generado: {}".format(ruta_salida))
     else:
